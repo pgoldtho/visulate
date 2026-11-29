@@ -48,7 +48,7 @@ This Technical Design Document defines the modern target application architectur
 |  +----------------------------------------------+  +-------------------------------------------+  |
 |  | General Ledger & Accounting Service          |  | Background Worker (BullMQ / Async Queue)  |  |
 |  | - Double-Entry Engine                        |  | - Email & Webhook Notifications           |  |
-|  | - Payment Allocations & Trial Balance        |  | - S3 Document Archival                    |  |
+|  | - Payment Allocations & Trial Balance        |  | - Google Drive / GCS Document Archival     |  |
 |  +----------------------------------------------+  +-------------------------------------------+  |
 |                                                                                                   |
 |  +---------------------------------------------------------------------------------------------+  |

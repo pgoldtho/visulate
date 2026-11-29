@@ -59,7 +59,7 @@
       "specPath": "docs/projects/property-management/02-designs/work-packages/wp-01-schema.md",
       "targetRepo": "visulate",
       "branch": "feat/wp-01-schema",
-      "status": "review",
+      "status": "done",
       "scope": [
         "schema",
         "database",
@@ -77,7 +77,7 @@
       "specPath": "docs/projects/property-management/02-designs/work-packages/wp-02-data-migration.md",
       "targetRepo": "visulate",
       "branch": "feat/wp-02-data-migration",
-      "status": "review",
+      "status": "done",
       "scope": [
         "data-migration",
         "etl",
@@ -96,7 +96,7 @@
       "specPath": "docs/projects/property-management/02-designs/work-packages/wp-03-backend-domain-services.md",
       "targetRepo": "visulate",
       "branch": "feat/wp-03-backend-domain-services",
-      "status": "pending",
+      "status": "in_progress",
       "scope": [
         "backend",
         "domain-services",
@@ -115,7 +115,7 @@
       "specPath": "docs/projects/property-management/02-designs/work-packages/wp-04-accounting-ledger-engine.md",
       "targetRepo": "visulate",
       "branch": "feat/wp-04-accounting-ledger-engine",
-      "status": "pending",
+      "status": "in_progress",
       "scope": [
         "accounting",
         "ledger",
@@ -135,7 +135,7 @@
       "specPath": "docs/projects/property-management/02-designs/work-packages/wp-05-ai-intake-copilot.md",
       "targetRepo": "visulate",
       "branch": "feat/wp-05-ai-intake-copilot",
-      "status": "pending",
+      "status": "in_progress",
       "scope": [
         "ai",
         "ocr",
@@ -156,7 +156,7 @@
       "specPath": "docs/projects/property-management/02-designs/work-packages/wp-06-web-frontend.md",
       "targetRepo": "visulate",
       "branch": "feat/wp-06-web-frontend",
-      "status": "pending",
+      "status": "in_progress",
       "scope": [
         "frontend",
         "ui",
@@ -192,5 +192,6 @@
     }
   ],
   "createdAt": "2026-11-25T16:32:03.044Z",
-  "updatedAt": "2026-11-27T18:40:30.734Z"
+  "updatedAt": "2026-11-29T20:32:53.003Z",
+  "installGuidePath": "docs/projects/property-management/04-install-guide.md"
 }

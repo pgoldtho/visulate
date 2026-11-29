@@ -1,13 +1,83 @@
 import { Pool } from 'pg';
 import * as fs from 'fs';
 import * as path from 'path';
-import * as dotenv from 'dotenv';
 
-dotenv.config();
+/**
+ * Deterministically parses a key-value .env formatted file.
+ * Handles quoted values and only strips comments when '#' is preceded by whitespace (\s+#),
+ * preventing passwords with embedded '#' (e.g. DBcd_0891#99) from being truncated.
+ */
+function parseEnvFile(filePath: string): Record<string, string> {
+  if (!fs.existsSync(filePath)) {
+    return {};
+  }
+
+  const content = fs.readFileSync(filePath, 'utf-8');
+  const envVars: Record<string, string> = {};
+
+  for (const line of content.split('\n')) {
+    const stripped = line.trim();
+    if (!stripped || stripped.startsWith('#')) {
+      continue;
+    }
+
+    const match = stripped.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!match) {
+      continue;
+    }
+
+    const key = match[1];
+    let rawVal = match[2].trim();
+
+    if ((rawVal.startsWith('"') && rawVal.endsWith('"')) || (rawVal.startsWith("'") && rawVal.endsWith("'"))) {
+      rawVal = rawVal.slice(1, -1);
+    } else {
+      // Remove inline comments only if preceded by whitespace
+      rawVal = rawVal.split(/\s+#/)[0].trim();
+    }
+
+    envVars[key] = rawVal;
+  }
+
+  return envVars;
+}
+
+/**
+ * Loads configuration following the dual-layer architecture:
+ * Precedence: Process Environment Variables > .env secrets > config/default.env defaults
+ */
+function loadConfiguration(): void {
+  const initialKeys = new Set(Object.keys(process.env));
+
+  // Determine repository root (3 levels up from packages/database/src)
+  const rootDir = path.resolve(__dirname, '../../..');
+  const defaultEnvPath = path.join(rootDir, 'config/default.env');
+  const secretEnvPath = path.join(rootDir, '.env');
+
+  const defaults = parseEnvFile(defaultEnvPath);
+  const secrets = parseEnvFile(secretEnvPath);
+
+  // 1. Load non-sensitive defaults from config/default.env if not set in process.env
+  for (const [key, val] of Object.entries(defaults)) {
+    if (!initialKeys.has(key)) {
+      process.env[key] = val;
+    }
+  }
+
+  // 2. Load secrets from .env (overriding default.env, but not process.env)
+  for (const [key, val] of Object.entries(secrets)) {
+    if (!initialKeys.has(key)) {
+      process.env[key] = val;
+    }
+  }
+}
+
+// Initialize configuration
+loadConfiguration();
 
 /**
  * Creates a PostgreSQL connection pool dynamically without hardcoded credential fallbacks.
- * Prioritizes DATABASE_URL if provided, otherwise uses standard PG environment variables.
+ * Prioritizes DATABASE_URL if provided, then falls back to PG_* and DB_* environment variables.
  */
 export function createDatabasePool(): Pool {
   if (process.env.DATABASE_URL) {
@@ -15,11 +85,11 @@ export function createDatabasePool(): Pool {
   }
 
   return new Pool({
-    host: process.env.PGHOST || process.env.PG_HOST || 'localhost',
-    port: parseInt(process.env.PGPORT || process.env.PG_PORT || '5432', 10),
-    database: process.env.PGDATABASE || process.env.PG_DATABASE || 'visulate',
-    user: process.env.PGUSER || process.env.PG_USER,
-    password: process.env.PGPASSWORD || process.env.PG_PASSWORD,
+    host: process.env.PGHOST || process.env.PG_HOST || process.env.DB_HOST || 'localhost',
+    port: parseInt(process.env.PGPORT || process.env.PG_PORT || process.env.DB_PORT || '5432', 10),
+    database: process.env.PGDATABASE || process.env.PG_DATABASE || process.env.DB_NAME || 'property_mgmt',
+    user: process.env.PGUSER || process.env.PG_USER || process.env.DB_USER || 'postgres',
+    password: process.env.PGPASSWORD || process.env.PG_PASSWORD || process.env.DB_PASSWORD,
   });
 }
 
@@ -80,6 +150,20 @@ export async function runMigrations(targetDir?: string): Promise<string[]> {
 
 if (require.main === module) {
   runMigrations().catch(err => {
+    if (err && (err.code === '28P01' || err.message?.includes('password authentication failed'))) {
+      const activeUser = process.env.PGUSER || process.env.PG_USER || process.env.DB_USER || 'postgres';
+      console.error(`\n[migrate] Authentication failed for PostgreSQL user: "${activeUser}".`);
+      console.error('[migrate] Troubleshooting steps:');
+      console.error('  1. If running as the PostgreSQL administrator (e.g. "postgres"), specify DB_USER=postgres in your .env');
+      console.error('     or pass PGUSER=postgres in your environment:');
+      console.error('       PGUSER=postgres npm --prefix packages/database run migrate');
+      console.error('  2. If passwords contain special characters (especially "#"), wrap them in double quotes in .env:');
+      console.error('       DB_PASSWORD="your_password"');
+      console.error('  3. If using the dedicated application user "rntmgr_app", verify this user exists in PostgreSQL:');
+      console.error("       psql -U postgres -c \"CREATE USER rntmgr_app WITH PASSWORD '<password>';\"");
+      console.error('     and verify DB_PASSWORD in .env matches.');
+      console.error('  4. Note: Installing PostgreSQL extensions (postgis, uuid-ossp, pgcrypto) requires superuser privileges.\n');
+    }
     console.error(err);
     process.exit(1);
   });

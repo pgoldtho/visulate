@@ -78,7 +78,7 @@ COMMENT ON VIEW v_ar_aging IS 'Aging analysis for unpaid and partially paid acco
 -- Uses a unified UNION ALL CTE for debits and credits so that credit-only months
 -- on liability/equity/revenue accounts are preserved without missing rows.
 CREATE OR REPLACE VIEW v_account_period_balances AS
-WITH account_entries AS (\
+WITH account_entries AS (
     SELECT 
         le.business_id,
         le.debit_account AS account_id,

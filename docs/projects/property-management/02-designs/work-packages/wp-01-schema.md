@@ -7,7 +7,7 @@ slug: property-management
 target_repo: visulate
 branch: feat/wp-01-schema
 design_doc: docs/projects/property-management/02-designs/01-core-schema-tdd.md
-dependencies: []
+dependOn: []
 scope:
   - schema
   - database
@@ -28,14 +28,15 @@ Following the comprehensive parity review against the Oracle 19c (`pdb22.RNTMGR2
 - **18 Retired Legacy Subsystems** explicitly pruned from scope (Category D).
 
 ### Key Target Files to Create / Maintain:
-1. `packages/database/migrations/001_initial_schema.sql`: Full DDL script creating extensions, trigger functions, sequences, and all target operational tables with primary/foreign keys, security flags (`requires_password_reset`), ledger debit/credit distinction checks, and indexes.
+1. `packages/database/migrations/001_initial_schema.sql`: Full DDL script creating extensions, trigger functions, sequences, and all target operational tables with primary/foreign keys, security flags (`requires_password_reset`), ledger debit/credit distinction checks, non-negative amount checks (`amount >= 0` on receivables and payables), and indexes.
 2. `packages/database/migrations/002_views.sql`: ANSI SQL views replacing legacy Oracle `(+)` outer joins and dynamic ledger balance views (`v_active_tenancy_agreements`, `v_ar_aging`, `v_account_period_balances`, `v_ledger_transactions`, `v_properties_summary`).
-3. `packages/database/seeds/default_accounts.json`: Standard chart of accounts seed definitions (39 core accounts).
-4. `packages/database/seeds/default_pt_rules.json`: Default debit/credit accounting transaction routing rules across payment types.
-5. `packages/database/seeds/payment_types.json`: Standard catalog of transaction classifications with depreciation metadata.
-6. `packages/database/src/migrate.ts`: Deterministic Node.js / TypeScript migration runner script.
-7. `packages/database/src/seed.ts`: Seed runner populating default accounting rules and business unit initial charts.
-8. `packages/database/tests/schema_validation.test.ts`: Automated test suite validating table structures, constraint rules, seed loads, and PostGIS spatial indexing.
+3. `packages/database/migrations/003_ar_ap_amount_check.sql`: Migration script adjusting check constraints on `rnt_accounts_receivable` and `rnt_accounts_payable` to `CHECK (amount >= 0)` for existing deployments.
+4. `packages/database/seeds/default_accounts.json`: Standard chart of accounts seed definitions (39 core accounts).
+5. `packages/database/seeds/default_pt_rules.json`: Default debit/credit accounting transaction routing rules across payment types.
+6. `packages/database/seeds/payment_types.json`: Standard catalog of transaction classifications with depreciation metadata.
+7. `packages/database/src/migrate.ts`: Deterministic Node.js / TypeScript migration runner script.
+8. `packages/database/src/seed.ts`: Seed runner populating default accounting rules and business unit initial charts.
+9. `packages/database/tests/schema_validation.test.ts`: Automated test suite validating table structures, constraint rules, seed loads, and PostGIS spatial indexing.
 
 ---
 
@@ -318,10 +319,10 @@ COMMENT ON TABLE rnt_lead_actions IS 'Interaction history and CRM activity log f
 - **`rnt_accounts`**: `account_id BIGINT PRIMARY KEY`, `business_id BIGINT NOT NULL REFERENCES rnt_business_units`, `account_number VARCHAR(32) NOT NULL`, `account_name VARCHAR(128) NOT NULL`, `account_type VARCHAR(32) NOT NULL CHECK (account_type IN ('ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE'))`.
 - **`rnt_payment_types`**: `payment_type_id BIGINT PRIMARY KEY`, `business_id BIGINT NOT NULL REFERENCES rnt_business_units`, `payment_type_name VARCHAR(64) NOT NULL`, `depreciation_term NUMERIC(5, 2) DEFAULT 0`, `payable_yn VARCHAR(1) NOT NULL DEFAULT 'Y'`, `receivable_yn VARCHAR(1) NOT NULL DEFAULT 'N'`.
 - **`rnt_pt_rules`**: `rule_id BIGINT PRIMARY KEY`, `business_id BIGINT NOT NULL REFERENCES rnt_business_units`, `payment_type_id BIGINT NOT NULL REFERENCES rnt_payment_types`, `transaction_type VARCHAR(8) NOT NULL CHECK (transaction_type IN ('APS', 'APP', 'ARS', 'ARP', 'DEP'))`, `debit_account BIGINT NOT NULL REFERENCES rnt_accounts(account_id)`, `credit_account BIGINT NOT NULL REFERENCES rnt_accounts(account_id)`.
-- **`rnt_accounts_receivable`**: `ar_id BIGINT PRIMARY KEY`, `business_id BIGINT NOT NULL REFERENCES rnt_business_units`, `tenant_id BIGINT REFERENCES rnt_tenant`, `agreement_id BIGINT REFERENCES rnt_tenancy_agreement(agreement_id) ON DELETE SET NULL`, `payment_type_id BIGINT NOT NULL REFERENCES rnt_payment_types`, `due_date DATE NOT NULL`, `amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0)`, `amount_paid NUMERIC(12, 2) NOT NULL DEFAULT 0.00`, `status VARCHAR(16) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'PARTIAL', 'PAID', 'CANCELLED', 'WRITEOFF'))`.
+- **`rnt_accounts_receivable`**: `ar_id BIGINT PRIMARY KEY`, `business_id BIGINT NOT NULL REFERENCES rnt_business_units`, `tenant_id BIGINT REFERENCES rnt_tenant`, `agreement_id BIGINT REFERENCES rnt_tenancy_agreement(agreement_id) ON DELETE SET NULL`, `payment_type_id BIGINT NOT NULL REFERENCES rnt_payment_types`, `due_date DATE NOT NULL`, `amount NUMERIC(12, 2) NOT NULL CHECK (amount >= 0)`, `amount_paid NUMERIC(12, 2) NOT NULL DEFAULT 0.00`, `status VARCHAR(16) NOT NULL DEFAULT 'OPEN' CHECK (status IN ('OPEN', 'PARTIAL', 'PAID', 'CANCELLED', 'WRITEOFF'))`.
 - **`rnt_payments`**: `payment_id BIGINT PRIMARY KEY`, `tenant_id BIGINT NOT NULL REFERENCES rnt_tenant`, `payment_date DATE NOT NULL`, `amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0)`, `allocated_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (allocated_amount <= amount)`, `payment_method VARCHAR(32) NOT NULL`.
 - **`rnt_payment_allocations`**: `pay_alloc_id BIGINT PRIMARY KEY`, `payment_id BIGINT NOT NULL REFERENCES rnt_payments ON DELETE CASCADE`, `ar_id BIGINT NOT NULL REFERENCES rnt_accounts_receivable`, `amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0)`.
-- **`rnt_accounts_payable`**: `ap_id BIGINT PRIMARY KEY`, `business_id BIGINT NOT NULL REFERENCES rnt_business_units`, `supplier_id BIGINT REFERENCES rnt_suppliers_all`, `property_id BIGINT REFERENCES rnt_properties`, `due_date DATE NOT NULL`, `amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0)`, `status VARCHAR(16) NOT NULL DEFAULT 'OPEN'`.
+- **`rnt_accounts_payable`**: `ap_id BIGINT PRIMARY KEY`, `business_id BIGINT NOT NULL REFERENCES rnt_business_units`, `supplier_id BIGINT REFERENCES rnt_suppliers_all`, `property_id BIGINT REFERENCES rnt_properties`, `due_date DATE NOT NULL`, `amount NUMERIC(12, 2) NOT NULL CHECK (amount >= 0)`, `status VARCHAR(16) NOT NULL DEFAULT 'OPEN'`.
 - **`rnt_ledger_entries`**: `ledger_id BIGINT PRIMARY KEY`, `business_id BIGINT NOT NULL REFERENCES rnt_business_units`, `entry_date DATE NOT NULL`, `description TEXT NOT NULL`, `debit_account BIGINT NOT NULL REFERENCES rnt_accounts`, `credit_account BIGINT NOT NULL REFERENCES rnt_accounts`, `amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0)`, `property_id BIGINT REFERENCES rnt_properties`, `ar_id BIGINT REFERENCES rnt_accounts_receivable`, `ap_id BIGINT REFERENCES rnt_accounts_payable`, `pay_alloc_id BIGINT REFERENCES rnt_payment_allocations`, `CONSTRAINT rnt_ledger_distinct_accounts CHECK (debit_account <> credit_account)`.
 
 ---
@@ -345,7 +346,7 @@ WITH account_entries AS (
         le.business_id,
         le.credit_account AS account_id,
         DATE_TRUNC('month', le.entry_date)::DATE AS period_month,
-        0.00::NUMERIC(12,2) AS debit_amount,
+        0.00::NUMERIC(12,2) AS credit_amount,
         le.amount AS credit_amount
     FROM rnt_ledger_entries le
 ),
@@ -385,9 +386,10 @@ JOIN period_sums ps ON a.account_id = ps.account_id AND a.business_id = ps.busin
 2. [x] **Operational Table Coverage**: All 32 active operational tables created with identity sequences, primary keys, foreign keys, and indexes.
 3. [x] **Audit Trigger Operation**: `trg_*_updated_at` triggers verified to update `updated_at` automatically on modification.
 4. [x] **Security Constraints**: `requires_password_reset` present on `rnt_users`; distinct debit/credit constraint enforced on `rnt_ledger_entries`.
-5. [x] **Seed Data Integrity**: Seed runner successfully parses `default_accounts.json` and `default_pt_rules.json` and initializes default business unit charts.
-6. [x] **Decoupling Parity**: Schema inspection confirms 0 foreign keys pointing to legacy `PR_*` or `MLS_*` tables.
-7. [ ] **Verification Command**:
+5. [x] **Zero-Amount Charge Support**: `CHECK (amount >= 0)` on `rnt_accounts_receivable` and `rnt_accounts_payable` accommodates legitimate zero-dollar charges without violation.
+6. [x] **Seed Data Integrity**: Seed runner successfully parses `default_accounts.json` and `default_pt_rules.json` and initializes default business unit charts.
+7. [x] **Decoupling Parity**: Schema inspection confirms 0 foreign keys pointing to legacy `PR_*` or `MLS_*` tables.
+8. [ ] **Verification Command**:
    ```bash
    npm --prefix packages/database install
    npm --prefix packages/database run test:schema

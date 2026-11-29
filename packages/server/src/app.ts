@@ -1,0 +1,138 @@
+import cors from 'cors';
+import express, { Express, NextFunction, Request, Response } from 'express';
+import { createAiRouter } from './api/routes/ai.router';
+import { createContactRouter } from './api/routes/contact.router';
+import { createPropertyRouter } from './api/routes/property.router';
+import { createTenancyRouter } from './api/routes/tenancy.router';
+import {
+  createLedgerRouter,
+  createBillingRouter,
+  createPaymentRouter,
+  createPayablesRouter,
+} from './api/routes/accounting.router';
+import {
+  DocumentIntakeService,
+  PaymentMatcherService,
+  TransactionCopilotService,
+  YardiIngestionService,
+} from './ai';
+import { ContactService } from './domains/contacts/contact.service';
+import { PropertyService } from './domains/properties/property.service';
+import { TenancyService } from './domains/tenancy/tenancy.service';
+import { AccountingService } from './domains/accounting/accounting.service';
+import { BillingService } from './domains/billing/billing.service';
+import { PaymentService } from './domains/payments/payment.service';
+import { PayablesService } from './domains/payables/payable.service';
+import { AppError } from './errors';
+import { IDatabasePool } from './db';
+
+export interface AppDependencies {
+  pool: IDatabasePool;
+  corsOrigin?: string;
+  propertyService?: PropertyService;
+  tenancyService?: TenancyService;
+  contactService?: ContactService;
+  accountingService?: AccountingService;
+  billingService?: BillingService;
+  paymentService?: PaymentService;
+  payablesService?: PayablesService;
+  documentIntakeService?: DocumentIntakeService;
+  paymentMatcherService?: PaymentMatcherService;
+  transactionCopilotService?: TransactionCopilotService;
+  yardiIngestionService?: YardiIngestionService;
+}
+
+export function createApp(deps: AppDependencies): Express {
+  const app = express();
+
+  const corsOptions = deps.corsOrigin && deps.corsOrigin !== '*'
+    ? { origin: deps.corsOrigin.includes(',') ? deps.corsOrigin.split(',').map((s) => s.trim()) : deps.corsOrigin, credentials: true }
+    : undefined;
+  app.use(cors(corsOptions));
+  app.use(express.json());
+
+  // Domain Services
+  const propertyService = deps.propertyService || new PropertyService(deps.pool);
+  const contactService = deps.contactService || new ContactService(deps.pool);
+  const tenancyService = deps.tenancyService || new TenancyService(deps.pool);
+  const accountingService = deps.accountingService || new AccountingService(deps.pool);
+  const billingService = deps.billingService || new BillingService(deps.pool, accountingService);
+  const paymentService = deps.paymentService || new PaymentService(deps.pool, accountingService);
+  const payablesService = deps.payablesService || new PayablesService(deps.pool, accountingService);
+
+  // AI Services
+  const documentIntakeService = deps.documentIntakeService || new DocumentIntakeService();
+  const paymentMatcherService = deps.paymentMatcherService || new PaymentMatcherService();
+  const transactionCopilotService = deps.transactionCopilotService || new TransactionCopilotService();
+  const yardiIngestionService = deps.yardiIngestionService || new YardiIngestionService();
+
+  // Health check endpoint
+  app.get('/health', async (_req: Request, res: Response) => {
+    try {
+      await deps.pool.query('SELECT 1');
+      res.json({ status: 'ok', database: 'connected', timestamp: new Date().toISOString() });
+    } catch {
+      res.status(503).json({ status: 'unhealthy', database: 'disconnected' });
+    }
+  });
+
+  // API Routes - Property, Tenancy & Contacts
+  app.use('/api/v1/properties', createPropertyRouter(propertyService));
+  app.use('/api/v1/tenancy', createTenancyRouter(tenancyService, contactService));
+  app.use('/api/v1/contacts', createContactRouter(contactService));
+  app.get('/api/v1/business-units', async (req: Request, res: Response, next) => {
+    try {
+      const activeOnly = req.query.all !== 'true';
+      const units = await contactService.listBusinessUnits(activeOnly);
+      res.json(units);
+    } catch (err) {
+      next(err);
+    }
+  });
+  app.get('/api/v1/business-units/:id', async (req: Request, res: Response, next) => {
+    try {
+      const unit = await contactService.getBusinessUnitById(req.params.id);
+      res.json(unit);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // API Routes - Accounting & Billing
+  app.use('/api/v1/ledger', createLedgerRouter(accountingService));
+  app.use('/api/v1/billing', createBillingRouter(billingService));
+  app.use('/api/v1/payments', createPaymentRouter(paymentService));
+  app.use('/api/v1/payables', createPayablesRouter(payablesService));
+
+  // API Routes - AI Copilot & Document Intake
+  app.use(
+    '/api/v1/ai',
+    createAiRouter({
+      documentIntakeService,
+      paymentMatcherService,
+      transactionCopilotService,
+      yardiIngestionService,
+    })
+  );
+
+  // Centralized Error Handling Middleware
+  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof AppError) {
+      res.status(err.statusCode).json({
+        error: err.name,
+        message: err.message,
+        statusCode: err.statusCode,
+      });
+      return;
+    }
+
+    console.error('Unhandled Application Error:', err);
+    res.status(500).json({
+      error: 'InternalServerError',
+      message: err.message || 'An unexpected server error occurred',
+      statusCode: 500,
+    });
+  });
+
+  return app;
+}
