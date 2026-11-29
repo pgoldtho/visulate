@@ -30,3 +30,15 @@ env/
 .env
 .env.local
 .env.*.local
+
+# Build Outputs & Generated Caches
+dist/
+packages/*/dist/
+.nuxt/
+packages/web/.nuxt/
+.output/
+packages/web/.output/
+.nitro/
+*.tsbuildinfo
+coverage/
+

@@ -55,8 +55,8 @@ Based on the deterministic assessment of `RNTMGR2`:
 | | `rnt_people_bu` | ~809 | < 1 MB | Contact-to-business-unit junction |
 | **Properties & Units** | `rnt_properties` | ~768 | ~5 MB | PostGIS geometry conversion via `COALESCE(pr.GEO_LOCATION, pr.GEO_COORDINATES)`; loose `prop_id` |
 | | `rnt_property_units` | ~1,528 | ~3 MB | Unit numbers, target rents, bed/bath counts |
-| | `rnt_property_photos` | ~529 | ~95 MB | Oracle `BLOB` -> PostGIS / S3 URL or PostgreSQL `bytea` |
-| | `rnt_property_value` | ~392 | < 1 MB | Historical valuations and cap rates |
+| | `rnt_property_photos` | ~529 | ~95 MB | Oracle `BLOB` -> Google Drive / GCS / Local storage (`STORAGE_DRIVER=local`) URL or PostgreSQL `bytea` |
+| | `rnt_property_value` | ~392 | < 1 MB | Historical valuations and cap rates; deduplicated by `(property_id, trunc(value_date), value_method)` keeping latest `value_id` |
 | | `rnt_property_expenses` | ~4,777 | ~4 MB | Historical property cost events |
 | **Tenancy & Leasing** | `rnt_tenant` | ~964 | ~2 MB | Tenant profiles, business units, deposit balances |
 | | `rnt_tenancy_agreement` | ~883 | ~3 MB | Active and historical leases |
@@ -68,9 +68,9 @@ Based on the deterministic assessment of `RNTMGR2`:
 | | `rnt_section8_offices_bu`| ~14 | < 1 MB | Subsidy office to business unit mapping |
 | **Accounting: Accounts Payable**| `rnt_suppliers_all` | ~827 | ~1 MB | Contractor & vendor directory |
 | | `rnt_bu_suppliers` | ~1,776 | ~2 MB | Business unit supplier relationships |
-| | `rnt_accounts_payable` | 29,042 | 352 MB | Largest operational table; vendor bills & contractor disbursements |
+| | `rnt_accounts_payable` | 29,042 | 352 MB | Largest operational table; vendor bills & contractor disbursements; `amount >= 0` |
 | | `rnt_expense_items` | ~162 | ~1 MB | Line items attached to AP bills |
-| **Accounting: Accounts Receivable**| `rnt_accounts_receivable`| 10,108 | ~25 MB | Rent charges & fees; nullable `agreement_id` (0 dropped records); includes `business_id` & `tenant_id` |
+| **Accounting: Accounts Receivable**| `rnt_accounts_receivable`| 10,108 | ~25 MB | Rent charges & fees; nullable `agreement_id` (0 dropped records); includes `business_id` & `tenant_id`; `amount >= 0` |
 | | `rnt_payments` | 17,420 | ~20 MB | Rent collections, checks, Zelle, and receipts |
 | | `rnt_payment_allocations` | 58,577 | ~15 MB | Reconciliation links between payments and AR items |
 | **General Ledger** | `rnt_accounts` | 8,059 | < 1 MB | Chart of Accounts |
@@ -98,13 +98,24 @@ Rather than relying on legacy Perl modules (Ora2Pg) or C-based Oracle Instant Cl
    - **Zero Oracle Instant Client or C dependencies**: Runs in standard slim Python 3.11+ containers (`python:3.11-slim`) without proprietary Oracle Client downloads, symlinks, or compiler toolchains.
    - High-performance cursor batching (`arraysize=5000`) for low round-trip latency.
 2. **`psycopg` (psycopg3) Direct Memory `COPY` Streaming**:
-   - Leverages PostgreSQL's native high-speed bulk ingestion interface via `cursor.copy("COPY target_table (...) FROM STDIN WITH (FORMAT text, NULL '\\N')")`.
+   - Leverages PostgreSQL's native high-speed bulk ingestion interface via `cursor.copy("COPY target_table (...) FROM STDIN WITH (FORMAT text)")`.
    - Streams rows directly from Oracle query cursors through an in-memory memory buffer (`io.StringIO` / row generator) into the PostgreSQL socket.
    - **Zero Intermediate Disk I/O**: Does not write staging files to disk, eliminating disk space exhaustion risks and multi-step file management.
    - Throughput of **15,000 to 30,000 rows/second**, completing the operational property management dataset (~260k rows) in 15 to 25 seconds.
 3. **Deterministic Spatial Geometry Conversion**:
    - For `rnt_properties`, parcel centroids and boundary geometries are resolved via `COALESCE(pr.GEO_LOCATION, pr.GEO_COORDINATES)` from `PR_PROPERTIES` and extracted directly as Well-Known Text (WKT) using `SDO_UTIL.TO_WKTGEOMETRY()`.
    - PostGIS seamlessly ingests standard WKT directly into `geometry(Point, 4326)` columns during COPY streaming with zero external GIS libraries.
+4. **Idempotency & Re-Runnability**:
+   - To prevent duplicate key errors (`UniqueViolation` on primary keys such as `rnt_user_roles_pkey`) when re-executing migrations, the pipeline automatically identifies all target operational tables and truncates them in reverse topological order (`TRUNCATE TABLE ... RESTART IDENTITY CASCADE`) before streaming begins.
+   - Operators can control pre-load truncation via CLI (`--truncate` / `--no-truncate`) or environment variable `ETL_TRUNCATE_TARGET=true`.
+   - After data loading and balance reconciliation finish, identity and serial sequence counters are dynamically synchronized to `MAX(pk) + 1` via `synchronize_sequences()`.
+5. **Defense-in-Depth Duplicate Key Deduplication**:
+   - Tables with PostgreSQL composite `UNIQUE` constraints (such as `rnt_property_value_uk1 UNIQUE (property_id, value_date, value_method)`) where legacy Oracle tables allowed duplicates (lacking corresponding UK constraints) are deduplicated at extraction time using Oracle window functions (`ROW_NUMBER() OVER (PARTITION BY ... ORDER BY id DESC) WHERE rn = 1`) to preserve the latest record.
+   - In addition, the streaming pipeline performs client-side stream deduplication (`dedup_columns`) so that duplicate keys are never written to the PostgreSQL `COPY` buffer.
+6. **Non-Negative Accounts Receivable & Payable Charge Integrity (`amount >= 0`)**:
+   - In property management accounting, rent generation procedures create legitimate $0.00 AR charges for tenants receiving 100% Section 8 housing assistance (`SECTION8_TENANT_PAYS = 0`), as well as for full-concession/free-rent promotion periods and fee waivers.
+   - The PostgreSQL schema enforces `CHECK (amount >= 0)` on `rnt_accounts_receivable` and `rnt_accounts_payable` rather than a naive `> 0` check.
+   - During ETL extraction, amounts are clamped via `GREATEST(NVL(ar.AMOUNT, 0.00), 0.00)` to guard against legacy negatives, and zero-dollar obligations are assigned initial `'PAID'` status (as zero balance is owed). Automated reconciliation (`reconcile_post_etl_balances`) certifies that zero-dollar charges remain in `'PAID'` status.
 
 ```
 +-----------------------------------------------------------------------------------------+
@@ -115,9 +126,10 @@ Rather than relying on legacy Perl modules (Ora2Pg) or C-based Oracle Instant Cl
 |  |      (Pure Thin Mode)     |  Chunked Memory Generator    |    cursor.copy()       |  |
 |  |   - No Instant Client     |      (arraysize = 5000)      |  - Direct Socket Stream|  |
 |  |   - No C Compiler         |   - SDO_UTIL.TO_WKTGEOMETRY  |  - No disk spill       |  |
-|  |   - Bind Variable Param   |   - Date Cutoff <= 2025-12-31+------------------------+  |
-|  +---------------------------+                              |                           |
-|               ^                                             v                           |
+|  |   - Bind Variable Param   |   - ROW_NUMBER Deduplication |  - Pre-Load TRUNCATE   |  |
+|  |   - Date Cutoff <= 2025   |   - In-flight Dedup Filter   |  - Stream Dedup Guard  |  |
+|  +---------------------------+                              +------------------------+  |
+|               ^                                             |                           |
 +---------------|---------------------------------------------|---------------------------+
                 | TCP/IP (Wire Protocol)                      | High-Speed COPY
                 v                                             v
@@ -126,7 +138,7 @@ Rather than relying on legacy Perl modules (Ora2Pg) or C-based Oracle Instant Cl
 |  - Testbed: pdb22             |             |  - Staging: property_mgmt_test|
 |  - Production: pdb21          |             |  - Production: prod_db        |
 |  - Schema: RNTMGR2            |             |  - Schema: public             |
-+-------------------------------+             +-------------------------------+
++-------------------------------+             +-------------------------------+\
 ```
 
 ### 3.2 Parameterized Pipeline Architecture & Configuration
@@ -136,7 +148,12 @@ The ETL tooling lives directly in `tools/migration/` inside the project reposito
 - `psycopg[binary] >= 3.1.0`
 - `python-dotenv >= 1.0.0`
 
-#### Environment Configuration (`tools/migration/.env.example`)
+#### Environment Configuration (`.env.example` & `config/default.env`)
+The migration pipeline adheres to the project's dual-layer configuration hierarchy:
+- Non-sensitive operational defaults are committed in `config/default.env`.
+- Sensitive passwords (`ORACLE_PASSWORD`, `DB_PASSWORD` / `PG_PASSWORD`) are loaded from `.env` (gitignored, created from `.env.example`).
+- Process environment variables (`os.environ`) override `.env` and defaults.
+
 ```ini
 # Execution Mode: testbed or production
 MIGRATION_ENV=testbed
@@ -146,117 +163,67 @@ ORACLE_HOST=oracle-testbed.internal
 ORACLE_PORT=1521
 ORACLE_SERVICE_NAME=pdb22
 ORACLE_USER=RNTMGR2
-ORACLE_PASSWORD=testbed_secret_password
-ORACLE_SCHEMA=RNTMGR2
 
-# PostgreSQL Target Configuration
-PG_HOST=postgres.internal
+# Target PostgreSQL Configuration
+PG_HOST=localhost
 PG_PORT=5432
 PG_DATABASE=property_mgmt_test
-PG_USER=pm_app
-PG_PASSWORD=pg_secret_password
-PG_SCHEMA=public
+PG_USER=postgres
 
-# Pipeline Tuning
+# Performance & Filtering
 ETL_BATCH_SIZE=5000
 ETL_DATE_CUTOFF=2025-12-31 23:59:59
+ETL_TRUNCATE_TARGET=true
 ```
-
-### 3.3 Spatial & Cutoff Transformation Rules
-
-#### Spatial Extraction for `rnt_properties`:
-In the Python ETL mapping dictionary, `rnt_properties` joins `PR_PROPERTIES` and extracts `GEOM` converted to PostGIS WKT using `COALESCE` across both geometry fields:
-```sql
-SELECT 
-    p.PROPERTY_ID,
-    p.BUSINESS_ID,
-    p.NAME,
-    p.ADDRESS1,
-    p.ADDRESS2,
-    p.CITY,
-    COALESCE(p.STATE, 'FL') AS STATE,
-    p.ZIPCODE,
-    COALESCE(p.UNITS, 1) AS UNITS,
-    p.DATE_PURCHASED,
-    p.PURCHASE_PRICE,
-    p.LAND_VALUE,
-    COALESCE(p.DEPRECIATION_TERM, 27.50) AS DEPRECIATION_TERM,
-    p.YEAR_BUILT,
-    p.BUILDING_SIZE,
-    p.LOT_SIZE,
-    p.DATE_SOLD,
-    p.SALE_AMOUNT,
-    COALESCE(p.NOTE_YN, 'N') AS NOTE_YN,
-    p.STATUS,
-    p.DESCRIPTION,
-    p.PROP_ID,
-    CASE 
-        WHEN COALESCE(pr.GEO_LOCATION, pr.GEO_COORDINATES) IS NOT NULL 
-        THEN 'SRID=4326;' || SDO_UTIL.TO_WKTGEOMETRY(COALESCE(pr.GEO_LOCATION, pr.GEO_COORDINATES))
-        ELSE NULL 
-    END AS GEOM
-FROM RNTMGR2.RNT_PROPERTIES p
-LEFT JOIN RNTMGR2.PR_PROPERTIES pr ON p.PROP_ID = pr.PROP_ID
-```
-PostGIS accepts WKT text directly in COPY streaming into a column defined as `geometry(Point, 4326)`.
-
-#### Date Cutoff Parameterization:
-To eliminate SQL injection vulnerabilities, all date cutoff filtering uses parameterized bind variables rather than string interpolation:
-- In Oracle extraction queries:
-  ```sql
-  WHERE PAYMENT_DUE_DATE <= TO_DATE(:date_cutoff, 'YYYY-MM-DD HH24:MI:SS')
-  ```
-  Passed securely via `ora_cur.execute(query, {"date_cutoff": date_cutoff})`.
-- In PostgreSQL post-ETL reconciliation:
-  ```sql
-  UPDATE rnt_accounts_payable ap
-  SET amount_paid = ap.amount, status = 'PAID'
-  WHERE ap.due_date <= %s::date;
-  ```
-  Passed securely via `cur.execute(query, (cutoff_date,))`.
 
 ---
 
-## 4. Execution Sequence & Multi-Environment Runbook
+## 4. Execution Workflow & 5-Tier Topological Ingestion
 
-To maintain strict referential integrity without orphan records, data ingestion follows an exact topological sort:
+To maintain relational integrity, avoid foreign key constraint violations, and permit high-throughput loads, tables are loaded in **5 strict topological tiers**:
 
 ```
-TIER 1: Foundational Lookups & Entities
+TIER 1: Core Foundation (Zero Foreign Key Dependencies)
   ├── 1. rnt_user_roles
   ├── 2. rnt_people
   ├── 3. rnt_business_units
-  ├── 4. rnt_users (requires_password_reset = true)
-  ├── 5. rnt_user_assignments & rnt_people_bu
-  ├── 6. rnt_section8_offices & rnt_section8_offices_bu
-  ├── 7. rnt_doc_templates
-  ├── 8. rnt_accounts (Chart of Accounts)
-  ├── 9. rnt_payment_types & rnt_pt_rules
-  └── 10. rnt_account_periods
+  ├── 4. rnt_suppliers_all
+  └── 5. rnt_section8_offices
 
-TIER 2: Property & Tenancy Roots
-  ├── 11. rnt_suppliers_all & rnt_bu_suppliers
-  ├── 12. rnt_properties (loose prop_id, PostGIS geom via COALESCE)
-  ├── 13. rnt_property_units & rnt_property_photos
-  ├── 14. rnt_property_value
-  ├── 15. rnt_tenant
-  └── 16. rnt_leads & rnt_lead_actions
+TIER 2: Lookups, Accounts, Users & Primary Entities
+  ├── 6. rnt_users (requires_password_reset = true)
+  ├── 7. rnt_people_bu
+  ├── 8. rnt_bu_suppliers
+  ├── 9. rnt_section8_offices_bu
+  ├── 10. rnt_doc_templates
+  ├── 11. rnt_properties (with PostGIS WKT geom extraction)
+  ├── 12. rnt_tenant
+  ├── 13. rnt_leads
+  ├── 14. rnt_accounts
+  ├── 15. rnt_account_periods
+  └── 16. rnt_payment_types
 
-TIER 3: Leases & Operational Records
-  ├── 17. rnt_tenancy_agreement
-  ├── 18. rnt_agreement_actions
-  ├── 19. rnt_property_expenses
-  └── 20. rnt_loans
+TIER 3: Property Units, Loans, Rules & Tenant Payments
+  ├── 17. rnt_user_assignments
+  ├── 18. rnt_property_units
+  ├── 19. rnt_property_value (deduplicated by property_id, trunc(value_date), value_method)
+  ├── 20. rnt_loans
+  ├── 21. rnt_lead_actions
+  ├── 22. rnt_pt_rules (deduplicated by business_id, payment_type_id, transaction_type)
+  └── 23. rnt_payments (filtered <= :date_cutoff)
 
-TIER 4: Transactional Journals & Invoices
-  ├── 21. rnt_expense_items
-  ├── 22. rnt_accounts_payable
-  ├── 23. rnt_accounts_receivable (nullable agreement_id; business_id & tenant_id populated)
-  ├── 24. rnt_payments
-  └── 25. rnt_payment_allocations
+TIER 4: Leases, Photos & Expenses
+  ├── 24. rnt_property_photos
+  ├── 25. rnt_property_expenses
+  └── 26. rnt_tenancy_agreement
 
-TIER 5: General Ledger
-  └── 26. rnt_ledger_entries (references accounts, properties, ar, ap, and allocations; debit_account <> credit_account)
+TIER 5: Invoices, Allocations, Line Items & General Ledger
+  ├── 27. rnt_expense_items
+  ├── 28. rnt_agreement_actions
+  ├── 29. rnt_accounts_receivable (filtered <= :date_cutoff; nullable agreement_id)
+  ├── 30. rnt_accounts_payable (filtered <= :date_cutoff)
+  ├── 31. rnt_payment_allocations (filtered <= :date_cutoff)
+  └── 32. rnt_ledger_entries (filtered <= :date_cutoff; distinct debit/credit accounts)
 ```
 
 ### 4.1 Step-by-Step Execution Phases
@@ -264,11 +231,14 @@ TIER 5: General Ledger
 #### Phase A: Testbed Rehearsal & Dry-Run Validation (`pdb22`)
 1. **Target Environment Provisioning**: Deploy target PostgreSQL schema DDL to the staging database (`property_mgmt_test`).
 2. **Execute Testbed Python ETL**: Run `python tools/migration/etl_pipeline.py --env=testbed`.
+   - Safely truncates target tables in reverse topological order (`RESTART IDENTITY CASCADE`) before streaming, guaranteeing idempotent and re-runnable execution without duplicate key conflicts.
    - Sets `session_replication_role = 'replica'` for ultra-fast ingestion.
    - Streams Tier 1 through Tier 5 directly in memory without disk staging.
+   - Filters duplicate unique constraint keys automatically via source query windowing and client stream guards.
    - Executes `reconcile_post_etl_balances()` using parameterized queries.
    - Sets `session_replication_role = 'origin'` and commits transaction.
-3. **Synchronize Sequences**: Run `tools/migration/reset-sequences.sql`.
+   - Synchronizes PostgreSQL identity and serial sequence counters via `synchronize_sequences()`.
+3. **Re-Run Rehearsal**: Re-execute the pipeline to verify zero duplicate key violations on repeated execution.
 4. **Execute Reconciliation Suite**: Run automated verification checks comparing `pdb22` and `property_mgmt_test`. Record elapsed time benchmarks.
 
 #### Phase B: Production Pre-Flight & Cutover Execution (Designated Production Oracle DB)
@@ -279,7 +249,7 @@ TIER 5: General Ledger
    ```bash
    bash tools/migration/run-dryrun.sh production
    ```
-5. **Reset Production Sequences**: Automatically executed via `reset-sequences.sql` in `run-dryrun.sh`.
+5. **Reset Production Sequences**: Automatically executed via `synchronize_sequences()` in the pipeline and reinforced via `reset-sequences.sql` in `run-dryrun.sh`.
 6. **Production Reconciliation Suite**: Run automated verification suite comparing production Oracle vs. production PostgreSQL.
 
 ---
@@ -370,15 +340,16 @@ HAVING p.allocated_amount <> COALESCE(sum(pa.amount), 0);
 ## 7. Rollback & Multi-Environment Contingency Plan
 
 1. **Failure During Dry Run / Testbed Ingestion (`pdb22`)**:
-   - Truncate test PostgreSQL schema without affecting `pdb22`.
-   - Refine Python ETL script transformations and re-run.
-2. **Failure During Production Ingestion**:
-   - PostgreSQL production schema is truncated:
+   - The ETL pipeline is natively re-runnable: re-executing `python tools/migration/etl_pipeline.py` automatically truncates the target operational tables in reverse topological order (`TRUNCATE ... RESTART IDENTITY CASCADE`), ensuring no duplicate key errors (`rnt_user_roles_pkey`, etc.) or partial load collisions occur.
+   - Alternatively, operators may execute explicit manual schema cleanup:
      ```sql
      TRUNCATE rnt_ledger_entries, rnt_payment_allocations, rnt_payments, 
               rnt_accounts_receivable, rnt_accounts_payable, rnt_tenancy_agreement,
               rnt_property_units, rnt_properties CASCADE;
      ```
+   - Refine Python ETL script transformations and re-run.
+2. **Failure During Production Ingestion**:
+   - Re-running the pipeline with default settings will cleanly truncate all target tables before restarting ingestion.
    - The Oracle production source database is strictly read-only during the extraction window; zero risk of source data corruption.
 3. **Failure During Parallel / Backfill Period**:
    - Yardi remains the authoritative system of record during parallel operations until the user signs off on the final reconciliation report.

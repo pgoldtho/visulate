@@ -5,8 +5,44 @@
 # =============================================================================
 set -euo pipefail
 
-ENV_TARGET="${1:-testbed}"
-ENV_TARGET="${ENV_TARGET#--env=}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+
+# Auto-activate Python virtual environment if not already activated
+if [ -z "${VIRTUAL_ENV:-}" ]; then
+    if [ -f "${REPO_ROOT}/.venv/bin/activate" ]; then
+        echo "[INFO] Activating virtual environment at ${REPO_ROOT}/.venv..."
+        # shellcheck disable=SC1091
+        source "${REPO_ROOT}/.venv/bin/activate"
+    elif [ -f "${SCRIPT_DIR}/.venv/bin/activate" ]; then
+        echo "[INFO] Activating virtual environment at ${SCRIPT_DIR}/.venv..."
+        # shellcheck disable=SC1091
+        source "${SCRIPT_DIR}/.venv/bin/activate"
+    fi
+fi
+
+ENV_TARGET="testbed"
+EXTRA_ARGS=()
+IS_DRY_RUN=false
+
+for arg in "$@"; do
+    case "${arg}" in
+        --env=*)
+            ENV_TARGET="${arg#--env=}"
+            ;;
+        testbed|production)
+            ENV_TARGET="${arg}"
+            ;;
+        --dry-run)
+            IS_DRY_RUN=true
+            EXTRA_ARGS+=("${arg}")
+            ;;
+        *)
+            EXTRA_ARGS+=("${arg}")
+            ;;
+    esac
+done
+
 echo "=========================================================="
 echo " Starting Data Migration Pipeline (Environment: ${ENV_TARGET})"
 echo "=========================================================="
@@ -33,28 +69,48 @@ else
     exit 1
 fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Pre-flight check: verify required Python dependencies if live run
+if [ "${IS_DRY_RUN}" = false ]; then
+    if ! python3 -c "import oracledb, psycopg" >/dev/null 2>&1; then
+        echo "[ERROR] Required Python packages ('python-oracledb' and 'psycopg') are missing."
+        echo "[ERROR] Please activate your virtual environment or install dependencies via:"
+        echo "        python3 -m venv .venv"
+        echo "        source .venv/bin/activate"
+        echo "        pip install -r tools/migration/requirements.txt"
+        exit 1
+    fi
+fi
 
 # 1. Run Python Streaming ETL
 echo "[INFO] Launching pure thin-mode Python streaming ETL..."
-python "${SCRIPT_DIR}/etl_pipeline.py"
+python3 "${SCRIPT_DIR}/etl_pipeline.py" --env="${ENV_TARGET}" "${EXTRA_ARGS[@]}"
 
-# 2. Reset Sequence Counters
-echo "[INFO] Synchronizing PostgreSQL sequence counters..."
-if [ "${ENV_TARGET}" = "production" ]; then
-    export PGPASSWORD="${PG_PASSWORD}"
-elif [ -n "${PG_PASSWORD:-}" ]; then
-    export PGPASSWORD="${PG_PASSWORD}"
+# 2. Reset Sequence Counters (only on live runs)
+if [ "${IS_DRY_RUN}" = false ]; then
+    echo "[INFO] Synchronizing PostgreSQL sequence counters..."
+    if [ -n "${PG_PASSWORD:-}" ]; then
+        export PGPASSWORD="${PG_PASSWORD}"
+    elif [ -n "${DB_PASSWORD:-}" ]; then
+        export PGPASSWORD="${DB_PASSWORD}"
+    else
+        # Safely resolve credentials via config_loader.py (respecting quotes, comments, and precedence)
+        PG_PASS_FROM_CONFIG="$(python3 -c "import sys; sys.path.insert(0, '${SCRIPT_DIR}'); from config_loader import Config; print(Config().get('PG_PASSWORD') or Config().get('DB_PASSWORD') or '')" 2>/dev/null || true)"
+        if [ -n "${PG_PASS_FROM_CONFIG}" ]; then
+            export PGPASSWORD="${PG_PASS_FROM_CONFIG}"
+        else
+            echo "[ERROR] Database password is not set. Please set PG_PASSWORD or DB_PASSWORD in your environment or .env file."
+            exit 1
+        fi
+    fi
+
+    psql -h "${PG_HOST:-localhost}" \
+         -p "${PG_PORT:-5432}" \
+         -U "${PG_USER:-postgres}" \
+         -d "${PG_DATABASE:-property_mgmt_test}" \
+         -f "${SCRIPT_DIR}/reset-sequences.sql"
 else
-    echo "[WARNING] PG_PASSWORD not set; defaulting to 'postgres' for testbed environment only."
-    export PGPASSWORD="postgres"
+    echo "[INFO] Dry run validation completed. Skipping sequence counter synchronization."
 fi
-
-psql -h "${PG_HOST:-localhost}" \
-     -p "${PG_PORT:-5432}" \
-     -U "${PG_USER:-postgres}" \
-     -d "${PG_DATABASE:-property_mgmt_test}" \
-     -f "${SCRIPT_DIR}/reset-sequences.sql"
 
 echo "=========================================================="
 echo " Data Migration Pipeline Completed Successfully"

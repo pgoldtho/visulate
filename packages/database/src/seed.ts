@@ -5,29 +5,36 @@ import * as dotenv from 'dotenv';
 
 dotenv.config();
 
-interface AccountSeed {
+export interface AccountSeed {
   account_number: string;
-  account_name: string;
+  name?: string;
+  account_name?: string;
   account_type: 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE';
-  balance_indicator: 'D' | 'C';
+  balance_indicator?: 'D' | 'C';
+  current_balance_yn?: 'Y' | 'N';
   description?: string;
 }
 
-interface PostingRuleSeed {
-  rule_id: string;
+export interface PostingRuleSeed {
+  rule_id?: string;
   transaction_type: 'APS' | 'APP' | 'ARS' | 'ARP' | 'DEP';
   payment_type_name: string;
-  debit_account_number: string;
-  credit_account_number: string;
+  transaction_desc?: string;
+  debit_account?: string;
+  credit_account?: string;
+  debit_account_number?: string;
+  credit_account_number?: string;
 }
 
-interface PaymentTypeSeed {
+export interface PaymentTypeSeed {
   payment_type_name: string;
-  description: string;
-  depreciation_term: number;
+  description?: string;
+  depreciation_term?: number;
+  service_life?: number;
   payable_yn: 'Y' | 'N';
   receivable_yn: 'Y' | 'N';
-  is_income: boolean;
+  noi_yn?: 'Y' | 'N';
+  is_income?: boolean;
 }
 
 export async function runSeed(dryRun: boolean = false): Promise<void> {
@@ -57,7 +64,7 @@ export async function runSeed(dryRun: boolean = false): Promise<void> {
   const validTxTypes = new Set(['APS', 'APP', 'ARS', 'ARP', 'DEP']);
   for (const rule of rules) {
     if (!validTxTypes.has(rule.transaction_type)) {
-      throw new Error(`Invalid transaction_type "${rule.transaction_type}" in rule ${rule.rule_id}`);
+      throw new Error(`Invalid transaction_type "${rule.transaction_type}" in rule ${rule.rule_id || rule.payment_type_name}`);
     }
   }
 
@@ -95,17 +102,20 @@ export async function runSeed(dryRun: boolean = false): Promise<void> {
 
       // 1. Seed accounts
       for (const acc of accounts) {
+        const accountName = acc.account_name || acc.name || `Account ${acc.account_number}`;
         await client.query(`
           INSERT INTO rnt_accounts (business_id, account_number, account_name, account_type, description)
           VALUES ($1, $2, $3, $4, $5)
           ON CONFLICT (business_id, account_number) DO UPDATE
           SET account_name = EXCLUDED.account_name,
               account_type = EXCLUDED.account_type;
-        `, [bu.business_id, acc.account_number, acc.account_name, acc.account_type, acc.description || null]);
+        `, [bu.business_id, acc.account_number, accountName, acc.account_type, acc.description || null]);
       }
 
       // 2. Seed payment types
       for (const pt of paymentTypes) {
+        const isIncome = pt.is_income !== undefined ? pt.is_income : (pt.receivable_yn === 'Y' || pt.noi_yn === 'Y');
+        const depTerm = pt.depreciation_term !== undefined ? pt.depreciation_term : 0.00;
         await client.query(`
           INSERT INTO rnt_payment_types (business_id, payment_type_name, depreciation_term, payable_yn, receivable_yn, is_income, description)
           VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -114,22 +124,28 @@ export async function runSeed(dryRun: boolean = false): Promise<void> {
               payable_yn = EXCLUDED.payable_yn,
               receivable_yn = EXCLUDED.receivable_yn,
               is_income = EXCLUDED.is_income;
-        `, [bu.business_id, pt.payment_type_name, pt.depreciation_term, pt.payable_yn, pt.receivable_yn, pt.is_income, pt.description]);
+        `, [bu.business_id, pt.payment_type_name, depTerm, pt.payable_yn, pt.receivable_yn, isIncome, pt.description || null]);
       }
 
       // 3. Map posting rules
       for (const rule of rules) {
+        const debitNum = rule.debit_account_number || rule.debit_account;
+        const creditNum = rule.credit_account_number || rule.credit_account;
+        if (!debitNum || !creditNum) {
+          continue;
+        }
+
         const { rows: ptRows } = await client.query<{ payment_type_id: number }>(
           'SELECT payment_type_id FROM rnt_payment_types WHERE business_id = $1 AND payment_type_name = $2',
           [bu.business_id, rule.payment_type_name]
         );
         const { rows: debitRows } = await client.query<{ account_id: number }>(
           'SELECT account_id FROM rnt_accounts WHERE business_id = $1 AND account_number = $2',
-          [bu.business_id, rule.debit_account_number]
+          [bu.business_id, debitNum]
         );
         const { rows: creditRows } = await client.query<{ account_id: number }>(
           'SELECT account_id FROM rnt_accounts WHERE business_id = $1 AND account_number = $2',
-          [bu.business_id, rule.credit_account_number]
+          [bu.business_id, creditNum]
         );
 
         if (ptRows.length > 0 && debitRows.length > 0 && creditRows.length > 0) {

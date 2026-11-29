@@ -3,7 +3,7 @@ import * as path from 'path';
 
 function runSchemaValidationTests(): void {
   console.log('====================================================');
-  console.log('Running Schema Validation Test Suite for wp-01-schema');
+  console.log('Running Schema Validation Test Suite for wp-01-schema & wp-04');
   console.log('====================================================\n');
 
   let passCount = 0;
@@ -25,11 +25,17 @@ function runSchemaValidationTests(): void {
   // Test 1: Verify migration files exist
   const migration001Path = path.join(migrationsDir, '001_initial_schema.sql');
   const migration002Path = path.join(migrationsDir, '002_views.sql');
+  const migration003Path = path.join(migrationsDir, '003_ar_ap_amount_check.sql');
+  const migration004Path = path.join(migrationsDir, '004_accounting_optimizations.sql');
   assert(fs.existsSync(migration001Path), '001_initial_schema.sql exists');
   assert(fs.existsSync(migration002Path), '002_views.sql exists');
+  assert(fs.existsSync(migration003Path), '003_ar_ap_amount_check.sql exists');
+  assert(fs.existsSync(migration004Path), '004_accounting_optimizations.sql exists');
 
   const sql001 = fs.readFileSync(migration001Path, 'utf-8');
   const sql002 = fs.readFileSync(migration002Path, 'utf-8');
+  const sql003 = fs.readFileSync(migration003Path, 'utf-8');
+  const sql004 = fs.readFileSync(migration004Path, 'utf-8');
 
   // Test 2: Check required extensions
   assert(sql001.includes('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"'), 'Extensions: uuid-ossp defined');
@@ -110,7 +116,16 @@ function runSchemaValidationTests(): void {
   assert(sql001.includes('business_id BIGINT NOT NULL REFERENCES rnt_business_units(business_id) ON DELETE CASCADE'), 'Integrity: rnt_accounts_receivable has business_id');
   assert(sql002.includes('COALESCE(ar.business_id, p.business_id, t.business_id) AS business_id'), 'Views: v_ar_aging includes robust business_id');
 
-  // Test 9: Verify JSON fixtures parse properly
+  // Test 9: Zero-amount charge integrity (Section 8 tenant portion & fee concessions)
+  assert(sql001.includes('amount NUMERIC(12, 2) NOT NULL CHECK (amount >= 0)'), 'Integrity: rnt_accounts_receivable allows amount >= 0');
+  assert(sql003.includes('CHECK (amount >= 0)'), 'Migration 003: enforces amount >= 0 on AR and AP');
+
+  // Test 10: Performance indexes in migration 004
+  assert(sql004.includes('idx_rnt_ar_tenant_status_due'), 'Migration 004: FIFO payment index idx_rnt_ar_tenant_status_due defined');
+  assert(sql004.includes('idx_rnt_ar_agreement_due'), 'Migration 004: Rent roll idempotency index idx_rnt_ar_agreement_due defined');
+  assert(sql004.includes('idx_rnt_ledger_ar_id'), 'Migration 004: Ledger AR reconciliation index defined');
+
+  // Test 11: Verify JSON fixtures parse properly
   const accountsFixture = path.join(seedsDir, 'default_accounts.json');
   const rulesFixture = path.join(seedsDir, 'default_pt_rules.json');
   const paymentTypesFixture = path.join(seedsDir, 'payment_types.json');

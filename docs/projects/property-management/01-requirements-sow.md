@@ -390,7 +390,7 @@ The modernized system must provide 100% operational feature parity with the lega
 1. **Public Records & MLS Exclusions**: Public county records (9.2M in `PR_PROPERTIES`, 44.2M in `PR_TAXES`), corporate registries (`SUNBIZ_*`), and RETS MLS ingestion pipelines are strictly excluded from the property management database and application.
 2. **Read-Only Historical Source**: The source Oracle database will be treated as read-only during migration dry runs and cutover; no write-backs or dual-writes to Oracle will be performed.
 3. **Legacy CMS Deprecation**: Oracle tables managing menus and tabs (`RNT_MENUS`, `RNT_MENU_PAGES`) as well as staging-only CMS tables (`RNT_COUNTY_DESCRIPTIONS`, `RNT_MLS_COUNTY_PAGES`, `RNT_TAX_SOURCES`) are retired; client navigation is handled entirely via Vue 3 client-side routing.
-4. **Binary Photo Transition**: Existing binary images in `RNT_PROPERTY_PHOTOS` are temporarily migrated into PostgreSQL `bytea` columns with an architectural transition path to AWS S3 / Cloudflare R2 object storage URLs.
+4. **Binary Photo Transition**: Existing binary images in `RNT_PROPERTY_PHOTOS` are temporarily migrated into PostgreSQL `bytea` columns with an architectural transition path to Google Drive / GCS / Local storage (`STORAGE_DRIVER=local`) URLs.
 
 ---
 
@@ -415,7 +415,7 @@ The modernized system must provide 100% operational feature parity with the lega
 - **Remediated Constraint: Ledger Accounts Distinct Constraint**: Added `CONSTRAINT rnt_ledger_distinct_accounts CHECK (debit_account <> credit_account)` to `001_initial_schema.sql`.
 - **Remediated Parity: View Definitions Alignment**: Aligned `v_ar_aging` and `v_active_tenancy_agreements` in `01-core-schema-tdd.md` with `002_views.sql` to include `business_id`.
 - **Open Item: Production Endpoint Credentials**: Network peering, hostnames, and credentials for the production Oracle database endpoint (`pdb21`) must be configured in production CI/CD before cutover rehearsal.
-- **Open Item: S3 Bucket Provisioning**: Cloud object storage bucket must be provisioned for high-resolution property photo offloading.
+- **Open Item: Storage Provisioning**: Google Drive or Google Cloud Storage bucket provisioned for high-resolution property photo offloading (configured via `STORAGE_DRIVER`).
 
 ---
 
