@@ -316,8 +316,27 @@ The application integrates four purpose-built AI helpers:
 ## 6. Security, Authentication & Multi-Tenancy
 
 1. **Authentication**: Stateless Bearer JWT tokens signed with RS256 or HS256 secret. Passwords hashed using `bcrypt` (work factor 12) or `argon2id`. Users imported from legacy Oracle with `requires_password_reset = true` are forced into the password reset flow on first login before receiving an active session token.
-2. **Multi-Tenancy (Business Unit Scoping)**:
-   - All queries enforce `WHERE business_id = :current_user_business_id`.
+2. **Multi-Tenancy (Business Unit Scoping & Hierarchical User Context Model)**:
+   - The user context model relies directly on the self-referencing business units hierarchy (`rnt_business_units.parent_business_id`).
+   - When a user logs in and activates a role, the backend resolves their accessible business units hierarchically:
+     - If the user's role assignment in `rnt_user_assignments` is on a **Parent Business Unit** (where `parent_business_id IS NULL`, such as for `BUSINESS_OWNER` or `MANAGER_OWNER`), access automatically cascades down to all child operating business units.
+     - If the role assignment is on a **Child Business Unit**, access is strictly sandboxed to that specific unit.
+   - Accessible business units are resolved using standard PostgreSQL recursive CTE:
+     ```sql
+     WITH RECURSIVE accessible_bus AS (
+         SELECT business_id, parent_business_id, business_name
+         FROM rnt_business_units
+         WHERE business_id = :assigned_business_id
+         UNION ALL
+         SELECT c.business_id, c.parent_business_id, c.business_name
+         FROM rnt_business_units c
+         JOIN accessible_bus p ON c.parent_business_id = p.business_id
+     )
+     SELECT business_id FROM accessible_bus;
+     ```
+   - In single-unit operational queries, endpoints filter by `WHERE business_id = :active_business_id` (ensuring `:active_business_id` is within the resolved `accessible_bus` set).
+   - In portfolio rollup reporting (executive cashflows, consolidated trial balance), queries filter by `WHERE business_id IN (SELECT business_id FROM accessible_bus)`.
+   - Shared entities: Vendor suppliers (`rnt_bu_suppliers`) and document templates (`rnt_doc_templates`) configured at the parent level are automatically accessible to all child business units under that parent.
    - PostgreSQL Row Level Security (RLS) can be optionally enabled on tables referencing `business_id` as defense-in-depth:
      ```sql
      ALTER TABLE rnt_properties ENABLE ROW LEVEL SECURITY;
@@ -325,10 +344,12 @@ The application integrates four purpose-built AI helpers:
        USING (business_id = NULLIF(current_setting('app.current_business_id', true), '')::bigint);
      ```
 3. **Role-Based Access Control (RBAC)**:
-   - `ADMIN`: Full access to business units, chart of accounts, users, and audit logs.
-   - `PROPERTY_MANAGER`: Full access to properties, units, tenants, leases, and AR/AP operations.
-   - `ACCOUNTANT`: Full access to GL, trial balances, payment allocations, and financial reporting.
-   - `VIEWER`: Read-only access to property lists and tenant directories.
+   - `ADMIN`: Full access to business units, chart of accounts, users, and navigation configuration.
+   - `BUSINESS_OWNER` / `MANAGER_OWNER`: Parent-level executive access cascading to all child operating business units in the portfolio.
+   - `OWNER`: Asset performance, loan balances, cash flow metrics, and capital valuation projections.
+   - `MANAGER`: Day-to-day property maintenance, vacancy advertising, leasing contracts, tenant actions, and bill entry.
+   - `BOOKKEEPING`: Full access to GL journals, trial balances, payment allocations, and financial reporting.
+   - `BUYER`: Property acquisition valuations, pro-forma modeling, and spreadsheet import/export pipelines.
 
 ---
 
@@ -339,5 +360,6 @@ The application integrates four purpose-built AI helpers:
    - `PaymentServiceTest`: Test FIFO allocation logic, partial payment handling, and overpayment credits across all tenant AR charges.
 2. **Integration Tests**:
    - End-to-end API lifecycle test: Create Business Unit -> Create Property & Unit -> Create Tenant & Lease -> Generate AR Rent Roll -> Post Payment & Allocation -> Verify GL Trial Balance = 0.
+   - Hierarchical User Context & Scoping test: Create Parent Business Unit -> Create Child Unit -> Assign `MANAGER_OWNER` to Parent -> Verify user can list properties in child unit; Assign `MANAGER` to Child -> Verify user cannot view parent or sibling data.
 3. **AI Helper Evals**:
    - Gold-standard test suite of 25 varied invoice images and 25 payment memo text snippets to verify extraction precision > 98%.

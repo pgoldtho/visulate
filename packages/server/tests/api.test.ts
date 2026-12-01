@@ -200,4 +200,63 @@ describe('REST API Endpoints Integration Tests', () => {
     assert.ok(Array.isArray(res.body));
     assert.strictEqual(res.body[0].businessId, '1');
   });
+
+  it('GET /api/v1/business-units/hierarchy returns recursive portfolio hierarchy', async () => {
+    const res = await request(app).get('/api/v1/business-units/hierarchy');
+    assert.strictEqual(res.status, 200);
+    assert.ok(Array.isArray(res.body));
+    assert.strictEqual(res.body.length, 1); // 1 root portfolio
+    const root = res.body[0];
+    assert.strictEqual(root.businessId, '1');
+    assert.strictEqual(root.businessName, 'Brevard Property Management LLC');
+    assert.ok(Array.isArray(root.children));
+    assert.strictEqual(root.children.length, 1);
+    assert.strictEqual(root.children[0].businessId, '2');
+    assert.strictEqual(root.children[0].parentBusinessId, '1');
+  });
+
+  it('GET /api/v1/navigation/roles returns available user roles', async () => {
+    const res = await request(app).get('/api/v1/navigation/roles');
+    assert.strictEqual(res.status, 200);
+    assert.ok(Array.isArray(res.body));
+    assert.ok(res.body.some((r: any) => r.roleName === 'MANAGER'));
+    assert.ok(res.body.some((r: any) => r.roleName === 'OWNER'));
+    assert.ok(res.body.some((r: any) => r.roleName === 'ADMIN'));
+  });
+
+  it('GET /api/v1/navigation/tabs filtered by role returns role-tailored tabs', async () => {
+    const res = await request(app).get('/api/v1/navigation/tabs?role=OWNER');
+    assert.strictEqual(res.status, 200);
+    assert.ok(Array.isArray(res.body));
+    const tabNames = res.body.map((t: any) => t.tabName);
+    assert.ok(tabNames.includes('home'));
+    assert.ok(tabNames.includes('financials'));
+    assert.ok(!tabNames.includes('properties')); // MANAGER-only tab
+  });
+
+  it('GET /api/v1/navigation/tree returns role navigation tree with subtabs', async () => {
+    const res = await request(app).get('/api/v1/navigation/tree?role=MANAGER');
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.role, 'MANAGER');
+    assert.ok(Array.isArray(res.body.tabs));
+    const homeTab = res.body.tabs.find((t: any) => t.tabName === 'home');
+    assert.ok(homeTab, 'home tab exists in tree');
+    assert.ok(Array.isArray(homeTab.subtabs), 'home has subtabs array');
+    assert.ok(homeTab.subtabs.length > 0, 'home has nested subtabs');
+  });
+
+  it('GET /api/v1/navigation/menus/:tabName returns contextual L3 menus, pages, and links', async () => {
+    const res = await request(app).get('/api/v1/navigation/menus/home');
+    assert.strictEqual(res.status, 200);
+    assert.ok(Array.isArray(res.body));
+    assert.strictEqual(res.body.length, 1);
+    const menu = res.body[0];
+    assert.strictEqual(menu.menuName, 'overview');
+    assert.ok(Array.isArray(menu.pages));
+    assert.strictEqual(menu.pages.length, 1);
+    assert.strictEqual(menu.pages[0].pageName, 'dashboard');
+    assert.ok(Array.isArray(menu.links));
+    assert.strictEqual(menu.links.length, 1);
+    assert.strictEqual(menu.links[0].linkTitle, 'External Report');
+  });
 });

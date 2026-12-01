@@ -1,2 +1,9 @@
 export { createDatabasePool, runMigrations } from './migrate';
-export { runSeed, AccountSeed, PostingRuleSeed, PaymentTypeSeed } from './seed';
+export {
+  runSeed,
+  AccountSeed,
+  PostingRuleSeed,
+  PaymentTypeSeed,
+  UserRoleSeed,
+  NavigationMenuSeed
+} from './seed';

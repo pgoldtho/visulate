@@ -48,6 +48,32 @@ export function createContactRouter(contactService: ContactService): Router {
   });
 
   /**
+   * GET /api/v1/contacts/business-units/hierarchy
+   * Retrieves full recursive business units hierarchy tree.
+   */
+  router.get('/business-units/hierarchy', async (_req: Request, res: Response, next) => {
+    try {
+      const hierarchy = await contactService.getBusinessUnitsHierarchy();
+      res.json(hierarchy);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /**
+   * POST /api/v1/contacts/business-units
+   * Creates a business unit (root portfolio or nested child LLC).
+   */
+  router.post('/business-units', async (req: Request, res: Response, next) => {
+    try {
+      const unit = await contactService.createBusinessUnit(req.body);
+      res.status(201).json(unit);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  /**
    * GET /api/v1/contacts/business-units
    * Retrieves list of business units / portfolios.
    */

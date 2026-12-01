@@ -2,6 +2,7 @@ import cors from 'cors';
 import express, { Express, NextFunction, Request, Response } from 'express';
 import { createAiRouter } from './api/routes/ai.router';
 import { createContactRouter } from './api/routes/contact.router';
+import { createNavigationRouter } from './api/routes/navigation.router';
 import { createPropertyRouter } from './api/routes/property.router';
 import { createTenancyRouter } from './api/routes/tenancy.router';
 import {
@@ -17,6 +18,7 @@ import {
   YardiIngestionService,
 } from './ai';
 import { ContactService } from './domains/contacts/contact.service';
+import { NavigationService } from './domains/navigation/navigation.service';
 import { PropertyService } from './domains/properties/property.service';
 import { TenancyService } from './domains/tenancy/tenancy.service';
 import { AccountingService } from './domains/accounting/accounting.service';
@@ -32,6 +34,7 @@ export interface AppDependencies {
   propertyService?: PropertyService;
   tenancyService?: TenancyService;
   contactService?: ContactService;
+  navigationService?: NavigationService;
   accountingService?: AccountingService;
   billingService?: BillingService;
   paymentService?: PaymentService;
@@ -54,6 +57,7 @@ export function createApp(deps: AppDependencies): Express {
   // Domain Services
   const propertyService = deps.propertyService || new PropertyService(deps.pool);
   const contactService = deps.contactService || new ContactService(deps.pool);
+  const navigationService = deps.navigationService || new NavigationService(deps.pool);
   const tenancyService = deps.tenancyService || new TenancyService(deps.pool);
   const accountingService = deps.accountingService || new AccountingService(deps.pool);
   const billingService = deps.billingService || new BillingService(deps.pool, accountingService);
@@ -76,10 +80,21 @@ export function createApp(deps: AppDependencies): Express {
     }
   });
 
-  // API Routes - Property, Tenancy & Contacts
+  // API Routes - Property, Tenancy, Contacts & Navigation
   app.use('/api/v1/properties', createPropertyRouter(propertyService));
   app.use('/api/v1/tenancy', createTenancyRouter(tenancyService, contactService));
   app.use('/api/v1/contacts', createContactRouter(contactService));
+  app.use('/api/v1/navigation', createNavigationRouter(navigationService));
+
+  app.get('/api/v1/business-units/hierarchy', async (_req: Request, res: Response, next) => {
+    try {
+      const hierarchy = await contactService.getBusinessUnitsHierarchy();
+      res.json(hierarchy);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.get('/api/v1/business-units', async (req: Request, res: Response, next) => {
     try {
       const activeOnly = req.query.all !== 'true';
@@ -89,6 +104,16 @@ export function createApp(deps: AppDependencies): Express {
       next(err);
     }
   });
+
+  app.post('/api/v1/business-units', async (req: Request, res: Response, next) => {
+    try {
+      const unit = await contactService.createBusinessUnit(req.body);
+      res.status(201).json(unit);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.get('/api/v1/business-units/:id', async (req: Request, res: Response, next) => {
     try {
       const unit = await contactService.getBusinessUnitById(req.params.id);

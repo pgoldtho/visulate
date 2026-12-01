@@ -78,6 +78,7 @@ export interface CreateTenantInput {
 
 export interface BusinessUnit {
   businessId: string;
+  parentBusinessId?: string | null;
   businessName: string;
   taxId?: string | null;
   contactName?: string | null;
@@ -92,5 +93,32 @@ export interface BusinessUnit {
   propertyCount?: number;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface CreateBusinessUnitInput {
+  businessName: string;
+  parentBusinessId?: bigint | string | number | null;
+  taxId?: string;
+  contactName?: string;
+  contactPhone?: string;
+  contactEmail?: string;
+  address1?: string;
+  address2?: string;
+  city?: string;
+  state?: string;
+  zipcode?: string;
+  activeYn?: 'Y' | 'N';
+}
+
+export interface BusinessUnitHierarchyNode {
+  businessId: string;
+  parentBusinessId: string | null;
+  businessName: string;
+  levelBusiness: number;
+  hierarchyPath: string[];
+  rootPortfolioId: string;
+  rootPortfolioName: string;
+  activeYn: 'Y' | 'N';
+  children?: BusinessUnitHierarchyNode[];
 }
 

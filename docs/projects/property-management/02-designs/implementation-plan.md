@@ -68,18 +68,19 @@ Automated Financial Reconciliation       Document OCR, Payments & Yardi   Nuxt 3
 Create deterministic database migration scripts establishing the clean, standalone `property_management` schema in PostgreSQL 16+ with PostGIS, strict foreign keys, CHECK constraints, automatic `updated_at` triggers, and zero legacy dependencies on public records (`PR_*`) or MLS tables.
 
 #### Source Context
-- **Source Tables**: `pdb22.RNTMGR2`: 32 operational tables: `RNT_USER_ROLES`, `RNT_PEOPLE`, `RNT_BUSINESS_UNITS`, `RNT_USERS`, `RNT_USER_ASSIGNMENTS`, `RNT_PEOPLE_BU`, `RNT_SECTION8_OFFICES`, `RNT_SECTION8_OFFICES_BU`, `RNT_DOC_TEMPLATES`, `RNT_PROPERTIES`, `RNT_PROPERTY_UNITS`, `RNT_PROPERTY_PHOTOS`, `RNT_PROPERTY_VALUE`, `RNT_PROPERTY_EXPENSES`, `RNT_EXPENSE_ITEMS`, `RNT_LOANS`, `RNT_TENANT`, `RNT_TENANCY_AGREEMENT`, `RNT_AGREEMENT_ACTIONS`, `RNT_LEADS`, `RNT_LEAD_ACTIONS`, `RNT_ACCOUNTS`, `RNT_ACCOUNT_PERIODS`, `RNT_PAYMENT_TYPES`, `RNT_PT_RULES`, `RNT_ACCOUNTS_RECEIVABLE`, `RNT_PAYMENTS`, `RNT_PAYMENT_ALLOCATIONS`, `RNT_ACCOUNTS_PAYABLE`, `RNT_SUPPLIERS_ALL`, `RNT_BU_SUPPLIERS`, `RNT_LEDGER_ENTRIES`.
+- **Source Tables**: `pdb22.RNTMGR2`: 37 operational and navigation tables: `RNT_USER_ROLES`, `RNT_PEOPLE`, `RNT_BUSINESS_UNITS`, `RNT_USERS`, `RNT_USER_ASSIGNMENTS`, `RNT_PEOPLE_BU`, `RNT_SECTION8_OFFICES`, `RNT_SECTION8_OFFICES_BU`, `RNT_DOC_TEMPLATES`, `RNT_PROPERTIES`, `RNT_PROPERTY_UNITS`, `RNT_PROPERTY_PHOTOS`, `RNT_PROPERTY_VALUE`, `RNT_PROPERTY_EXPENSES`, `RNT_EXPENSE_ITEMS`, `RNT_LOANS`, `RNT_TENANT`, `RNT_TENANCY_AGREEMENT`, `RNT_AGREEMENT_ACTIONS`, `RNT_LEADS`, `RNT_LEAD_ACTIONS`, `RNT_ACCOUNTS`, `RNT_ACCOUNT_PERIODS`, `RNT_PAYMENT_TYPES`, `RNT_PT_RULES`, `RNT_ACCOUNTS_RECEIVABLE`, `RNT_PAYMENTS`, `RNT_PAYMENT_ALLOCATIONS`, `RNT_ACCOUNTS_PAYABLE`, `RNT_SUPPLIERS_ALL`, `RNT_BU_SUPPLIERS`, `RNT_LEDGER_ENTRIES`, `RNT_MENU_TABS`, `RNT_MENU_ROLES`, `RNT_MENUS`, `RNT_MENU_PAGES`, `RNT_MENU_LINKS`.
 - **Decoupling Rule**: `rnt_properties.prop_id` becomes a nullable `BIGINT` without a foreign key to `pr_properties`.
+- **Hierarchy Preservation**: `rnt_business_units.parent_business_id` is preserved as a self-referencing foreign key (`REFERENCES rnt_business_units(business_id) ON DELETE SET NULL`) with supporting index `idx_rnt_business_units_parent` to power the hierarchical user context model.
 
 #### Exact Target Files to Create
-1. `packages/database/migrations/001_initial_schema.sql`: Full DDL script defining all 32 operational tables, extensions, indexes, and triggers.
-2. `packages/database/migrations/002_views.sql`: ANSI SQL views replacing legacy `(+)` outer joins (`v_active_tenancy_agreements`, `v_ar_aging`, `v_account_period_balances`).
+1. `packages/database/migrations/001_initial_schema.sql`: Full DDL script defining all 37 operational and navigation tables, extensions, indexes, and triggers.
+2. `packages/database/migrations/002_views.sql`: ANSI SQL views replacing legacy `(+)` outer joins and PL/SQL balance packages (`v_active_tenancy_agreements`, `v_ar_aging`, `v_account_period_balances`, and recursive `v_business_units_hierarchy`).
 3. `packages/database/src/migrate.ts`: Node.js migration runner script.
 4. `packages/database/tests/schema_validation.test.ts`: Automated schema structural integrity tests.
 
 #### Acceptance Criteria & Verification Commands
 - [ ] PostGIS and pgcrypto extensions install successfully without errors.
-- [ ] All 32 operational tables, primary keys, identity sequences, and foreign keys create cleanly.
+- [ ] All 37 operational and navigation tables, primary keys, identity sequences, and foreign keys create cleanly.
 - [ ] Automated verification command:
   ```bash
   npm --prefix packages/database test
@@ -103,7 +104,7 @@ Develop and execute a self-contained, native Python streaming ETL pipeline using
 
 #### Source Context
 - Monolithic schema contains 497,076 rows (2.52 GB). Filtered operational tables contain ~70k–100k rows (< 450 MB).
-- Tables to extract: All operational entities across Tiers 1–5 (`RNT_BUSINESS_UNITS`, `RNT_PEOPLE`, `RNT_USERS`, `RNT_USER_ROLES`, `RNT_USER_ASSIGNMENTS`, `RNT_PEOPLE_BU`, `RNT_SECTION8_OFFICES`, `RNT_SECTION8_OFFICES_BU`, `RNT_DOC_TEMPLATES`, `RNT_PROPERTIES`, `RNT_PROPERTY_UNITS`, `RNT_PROPERTY_PHOTOS`, `RNT_PROPERTY_VALUE`, `RNT_TENANT`, `RNT_LEADS`, `RNT_LEAD_ACTIONS`, `RNT_TENANCY_AGREEMENT`, `RNT_AGREEMENT_ACTIONS`, `RNT_PROPERTY_EXPENSES`, `RNT_LOANS`, `RNT_ACCOUNTS`, `RNT_ACCOUNT_PERIODS`, `RNT_PAYMENT_TYPES`, `RNT_PT_RULES`, `RNT_ACCOUNTS_RECEIVABLE`, `RNT_PAYMENTS`, `RNT_PAYMENT_ALLOCATIONS`, `RNT_SUPPLIERS_ALL`, `RNT_BU_SUPPLIERS`, `RNT_ACCOUNTS_PAYABLE`, `RNT_EXPENSE_ITEMS`, `RNT_LEDGER_ENTRIES`).
+- Tables to extract: All operational entities across Tiers 1–5 (`RNT_BUSINESS_UNITS`, `RNT_PEOPLE`, `RNT_USERS`, `RNT_USER_ROLES`, `RNT_USER_ASSIGNMENTS`, `RNT_PEOPLE_BU`, `RNT_SECTION8_OFFICES`, `RNT_SECTION8_OFFICES_BU`, `RNT_DOC_TEMPLATES`, `RNT_PROPERTIES`, `RNT_PROPERTY_UNITS`, `RNT_PROPERTY_PHOTOS`, `RNT_PROPERTY_VALUE`, `RNT_TENANT`, `RNT_LEADS`, `RNT_LEAD_ACTIONS`, `RNT_TENANCY_AGREEMENT`, `RNT_AGREEMENT_ACTIONS`, `RNT_PROPERTY_EXPENSES`, `RNT_LOANS`, `RNT_ACCOUNTS`, `RNT_ACCOUNT_PERIODS`, `RNT_PAYMENT_TYPES`, `RNT_PT_RULES`, `RNT_ACCOUNTS_RECEIVABLE`, `RNT_PAYMENTS`, `RNT_PAYMENT_ALLOCATIONS`, `RNT_SUPPLIERS_ALL`, `RNT_BU_SUPPLIERS`, `RNT_ACCOUNTS_PAYABLE`, `RNT_EXPENSE_ITEMS`, `RNT_LEDGER_ENTRIES`, `RNT_MENU_TABS`, `RNT_MENU_ROLES`, `RNT_MENUS`, `RNT_MENU_PAGES`, `RNT_MENU_LINKS`).
 - Spatial conversion: `SDO_UTIL.TO_WKTGEOMETRY` prepended with `SRID=4326;` converts Oracle `SDO_GEOMETRY` directly into PostGIS EWKT for `rnt_properties.geom`.
 - Cutoff filtering: Transactions up to `2025-12-31 23:59:59` to maintain pre-Yardi baseline.
 

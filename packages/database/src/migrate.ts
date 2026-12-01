@@ -103,7 +103,10 @@ export async function runMigrations(targetDir?: string): Promise<string[]> {
 
     // Create migrations ledger table if not exists
     await client.query(`
-      CREATE TABLE IF NOT EXISTS schema_migrations (\n        version VARCHAR(255) PRIMARY KEY,\n        applied_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()\n      );
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version VARCHAR(255) PRIMARY KEY,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+      );
     `);
 
     const { rows: existingRows } = await client.query<{ version: string }>(

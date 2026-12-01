@@ -50,8 +50,8 @@ class TestMigrationPipeline(unittest.TestCase):
         self.table_defs = build_table_definitions(self.cfg)
 
     def test_total_operational_tables_count(self):
-        """All 32 active operational tables must be present in the pipeline."""
-        self.assertEqual(len(self.table_defs), 32, f"Expected 32 tables, got {len(self.table_defs)}")
+        """All 37 active operational and navigation tables must be present in the pipeline."""
+        self.assertEqual(len(self.table_defs), 37, f"Expected 37 tables, got {len(self.table_defs)}")
 
     def test_topological_tier_progression(self):
         """Tables must be ordered in non-decreasing tier numbers (1 to 5)."""
@@ -68,7 +68,8 @@ class TestMigrationPipeline(unittest.TestCase):
             "rnt_properties", "rnt_property_units", "rnt_tenant", "rnt_tenancy_agreement",
             "rnt_accounts", "rnt_payment_types", "rnt_pt_rules", "rnt_accounts_payable",
             "rnt_accounts_receivable", "rnt_payments", "rnt_payment_allocations",
-            "rnt_ledger_entries"
+            "rnt_ledger_entries", "rnt_menu_tabs", "rnt_menu_roles", "rnt_menus",
+            "rnt_menu_pages", "rnt_menu_links"
         }
         for table in required:
             self.assertIn(table, targets, f"Missing required table: {table}")
@@ -96,7 +97,7 @@ class TestMigrationPipeline(unittest.TestCase):
         )
 
     def test_rnt_business_units_query_columns(self):
-        """rnt_business_units must only select valid Oracle columns (no fake TAX_ID, CONTACT_NAME, etc.)."""
+        """rnt_business_units must only select valid Oracle columns while preserving PARENT_BUSINESS_ID and preventing self-loops."""
         bu_def = next(t for t in self.table_defs if t["target"] == "rnt_business_units")
         self.assertNotIn("TAX_ID", bu_def["query"])
         self.assertNotIn("CONTACT_NAME", bu_def["query"])
@@ -104,9 +105,42 @@ class TestMigrationPipeline(unittest.TestCase):
         self.assertNotIn("ADDRESS1", bu_def["query"])
         self.assertNotIn("NVL(ACTIVE_YN", bu_def["query"])
         self.assertIn("BUSINESS_ID", bu_def["query"])
+        self.assertIn("PARENT_BUSINESS_ID", bu_def["query"])
+        self.assertIn("PARENT_BUSINESS_ID = BUSINESS_ID", bu_def["query"])
         self.assertIn("BUSINESS_NAME", bu_def["query"])
         self.assertIn("'Y' AS ACTIVE_YN", bu_def["query"])
-        self.assertEqual(bu_def["columns"], ["business_id", "business_name", "active_yn"])
+        self.assertEqual(bu_def["columns"], ["business_id", "parent_business_id", "business_name", "active_yn"])
+
+    def test_rnt_menu_tables_definitions(self):
+        """rnt_menu_* tables must be properly configured across tiers with correct columns."""
+        targets = {t["target"]: t for t in self.table_defs}
+        self.assertIn("rnt_menu_tabs", targets)
+        self.assertIn("rnt_menu_roles", targets)
+        self.assertIn("rnt_menus", targets)
+        self.assertIn("rnt_menu_pages", targets)
+        self.assertIn("rnt_menu_links", targets)
+
+        tabs_def = targets["rnt_menu_tabs"]
+        self.assertEqual(tabs_def["tier"], 1)
+        self.assertEqual(tabs_def["columns"], ["tab_name", "tab_title", "parent_tab", "display_seq", "tab_href"])
+
+        roles_def = targets["rnt_menu_roles"]
+        self.assertEqual(roles_def["tier"], 2)
+        self.assertEqual(roles_def["columns"], ["tab_name", "role_id"])
+
+        menus_def = targets["rnt_menus"]
+        self.assertEqual(menus_def["tier"], 2)
+        self.assertEqual(menus_def["columns"], ["tab_name", "menu_name", "parent_tab", "menu_title", "display_seq"])
+
+        pages_def = targets["rnt_menu_pages"]
+        self.assertEqual(pages_def["tier"], 3)
+        self.assertIn("header_content", pages_def["columns"])
+        self.assertIn("body_content", pages_def["columns"])
+        self.assertIn("getClobVal()", pages_def["query"])
+
+        links_def = targets["rnt_menu_links"]
+        self.assertEqual(links_def["tier"], 3)
+        self.assertEqual(links_def["columns"], ["tab_name", "menu_name", "link_title", "link_url", "display_seq"])
 
     def test_rnt_suppliers_all_query_columns(self):
         """rnt_suppliers_all must not query TAX_ID which does not exist in RNT_SUPPLIERS_ALL."""
@@ -350,7 +384,7 @@ class TestMigrationPipeline(unittest.TestCase):
     def test_get_target_table_names_reverse_order(self):
         """get_target_table_names with reverse=True must return tables starting from Tier 5 to Tier 1."""
         names = get_target_table_names(self.table_defs, reverse=True)
-        self.assertEqual(len(names), 32)
+        self.assertEqual(len(names), 37)
         # First table in reverse must be from Tier 5 (e.g., rnt_ledger_entries)
         self.assertEqual(names[0], "rnt_ledger_entries")
         # Last table in reverse must be from Tier 1 (e.g., rnt_user_roles)

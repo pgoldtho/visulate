@@ -54,7 +54,7 @@ Implement the modern TypeScript/Node.js backend service layer for Properties, Un
   - `code/php/classes/database/rnt_agreement.class.php` (520 LOC)
 - **Key Modern Patterns**:
   - **Optimistic Concurrency**: Check `updated_at` timestamps on write operations to prevent lost updates, throwing `409 Conflict` if modified concurrently.
-  - **Multi-Tenancy**: Enforce `business_id` scoping across all database queries.
+  - **Multi-Tenancy & User Context**: Enforce hierarchical `business_id` scoping across all database queries. Users assigned to parent business units automatically inherit access to child units via recursive CTE resolution (`v_business_units_hierarchy`). Shared suppliers and templates configured at parent units are accessible to child units.
   - **PostGIS Geocoding**: Store property coordinates as `ST_SetSRID(ST_MakePoint(lng, lat), 4326)` and provide spatial bounding-box search and GeoJSON representations.
   - **Unit State Machine**: Automatically transition unit status between `VACANT` and `OCCUPIED` upon lease creation and termination.
 

@@ -2,6 +2,8 @@ import { IDatabasePool } from '../../db';
 import { NotFoundError, ValidationError } from '../../errors';
 import {
   BusinessUnit,
+  BusinessUnitHierarchyNode,
+  CreateBusinessUnitInput,
   CreatePersonInput,
   CreateTenantInput,
   Person,
@@ -288,6 +290,7 @@ export class ContactService {
     let sql = `
       SELECT
         bu.business_id,
+        bu.parent_business_id,
         bu.business_name,
         bu.tax_id,
         bu.contact_name,
@@ -308,7 +311,7 @@ export class ContactService {
     if (activeOnly) {
       sql += ` WHERE bu.active_yn = 'Y'`;
     }
-    sql += ` GROUP BY bu.business_id ORDER BY bu.business_name ASC;`;
+    sql += ` GROUP BY bu.business_id, bu.parent_business_id ORDER BY bu.business_name ASC;`;
 
     const { rows } = await this.pool.query(sql);
     return rows.map((r) => this.mapBusinessUnitRow(r));
@@ -321,6 +324,7 @@ export class ContactService {
     const sql = `
       SELECT
         bu.business_id,
+        bu.parent_business_id,
         bu.business_name,
         bu.tax_id,
         bu.contact_name,
@@ -338,7 +342,7 @@ export class ContactService {
       FROM rnt_business_units bu
       LEFT JOIN rnt_properties p ON bu.business_id = p.business_id
       WHERE bu.business_id = $1
-      GROUP BY bu.business_id;
+      GROUP BY bu.business_id, bu.parent_business_id;
     `;
     const { rows } = await this.pool.query(sql, [id.toString()]);
     if (rows.length === 0) {
@@ -347,9 +351,126 @@ export class ContactService {
     return this.mapBusinessUnitRow(rows[0]);
   }
 
+  /**
+   * Creates a new business unit (supporting root portfolio or nested child operating LLC).
+   */
+  async createBusinessUnit(input: CreateBusinessUnitInput): Promise<BusinessUnit> {
+    if (!input.businessName || input.businessName.trim().length === 0) {
+      throw new ValidationError('businessName is required');
+    }
+
+    const insertSql = `
+      INSERT INTO rnt_business_units (
+        parent_business_id, business_name, tax_id, contact_name,
+        contact_phone, contact_email, address1, address2, city, state, zipcode, active_yn
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      RETURNING
+        business_id, parent_business_id, business_name, tax_id, contact_name,
+        contact_phone, contact_email, address1, address2, city, state, zipcode,
+        active_yn, created_at, updated_at;
+    `;
+
+    const state = input.state ? input.state.toUpperCase().slice(0, 2) : null;
+    const parentId = input.parentBusinessId ? input.parentBusinessId.toString() : null;
+
+    const params = [
+      parentId,
+      input.businessName.trim(),
+      input.taxId?.trim() || null,
+      input.contactName?.trim() || null,
+      input.contactPhone?.trim() || null,
+      input.contactEmail?.trim() || null,
+      input.address1?.trim() || null,
+      input.address2?.trim() || null,
+      input.city?.trim() || null,
+      state,
+      input.zipcode?.trim() || null,
+      input.activeYn || 'Y',
+    ];
+
+    const { rows } = await this.pool.query(insertSql, params);
+    return this.mapBusinessUnitRow({ ...rows[0], property_count: 0 });
+  }
+
+  /**
+   * Retrieves full business units hierarchy tree from v_business_units_hierarchy.
+   */
+  async getBusinessUnitsHierarchy(): Promise<BusinessUnitHierarchyNode[]> {
+    const sql = `
+      SELECT
+        business_id,
+        parent_business_id,
+        business_name,
+        level_business,
+        hierarchy_path,
+        root_portfolio_id,
+        root_portfolio_name,
+        active_yn
+      FROM v_business_units_hierarchy
+      ORDER BY hierarchy_path;
+    `;
+
+    const { rows } = await this.pool.query(sql);
+    const nodes: BusinessUnitHierarchyNode[] = rows.map((r: any) => ({
+      businessId: r.business_id.toString(),
+      parentBusinessId: r.parent_business_id ? r.parent_business_id.toString() : null,
+      businessName: r.business_name,
+      levelBusiness: Number(r.level_business || 1),
+      hierarchyPath: Array.isArray(r.hierarchy_path) ? r.hierarchy_path.map(String) : [r.business_id.toString()],
+      rootPortfolioId: r.root_portfolio_id ? r.root_portfolio_id.toString() : r.business_id.toString(),
+      rootPortfolioName: r.root_portfolio_name || r.business_name,
+      activeYn: r.active_yn || 'Y',
+    }));
+
+    // Build nested tree structure
+    const nodeMap = new Map<string, BusinessUnitHierarchyNode>();
+    nodes.forEach((n) => {
+      n.children = [];
+      nodeMap.set(n.businessId, n);
+    });
+
+    const roots: BusinessUnitHierarchyNode[] = [];
+    nodes.forEach((n) => {
+      if (!n.parentBusinessId || !nodeMap.has(n.parentBusinessId)) {
+        roots.push(n);
+      } else {
+        const parent = nodeMap.get(n.parentBusinessId);
+        parent?.children?.push(n);
+      }
+    });
+
+    return roots;
+  }
+
+  /**
+   * Resolves all accessible business unit IDs for a given assigned business unit ID
+   * (cascading access down to child entities if assigned to a parent portfolio).
+   */
+  async getAccessibleBusinessUnitIds(assignedBusinessId: bigint | string | number): Promise<string[]> {
+    const sql = `
+      WITH RECURSIVE accessible_bus AS (
+        SELECT business_id, parent_business_id
+        FROM rnt_business_units
+        WHERE business_id = $1
+        UNION ALL
+        SELECT c.business_id, c.parent_business_id
+        FROM rnt_business_units c
+        JOIN accessible_bus p ON c.parent_business_id = p.business_id
+      )
+      SELECT business_id FROM accessible_bus;
+    `;
+
+    const { rows } = await this.pool.query(sql, [assignedBusinessId.toString()]);
+    if (rows.length === 0) {
+      return [assignedBusinessId.toString()];
+    }
+    return rows.map((r: any) => r.business_id.toString());
+  }
+
   private mapBusinessUnitRow(row: any): BusinessUnit {
     return {
       businessId: row.business_id.toString(),
+      parentBusinessId: row.parent_business_id ? row.parent_business_id.toString() : null,
       businessName: row.business_name,
       taxId: row.tax_id || undefined,
       contactName: row.contact_name || undefined,

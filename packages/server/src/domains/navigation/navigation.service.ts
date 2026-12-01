@@ -1,0 +1,318 @@
+import { IDatabasePool } from '../../db';
+import { NotFoundError, ValidationError } from '../../errors';
+import {
+  CreateLinkInput,
+  CreateMenuInput,
+  CreatePageInput,
+  CreateTabInput,
+  MenuLink,
+  MenuPage,
+  MenuSection,
+  MenuTab,
+  RoleNavigationTree,
+  UserRole,
+} from './navigation.types';
+
+export class NavigationService {
+  constructor(private pool: IDatabasePool) {}
+
+  /**
+   * Retrieves all canonical system user roles.
+   */
+  async listRoles(): Promise<UserRole[]> {
+    const sql = `
+      SELECT role_id, role_name, description
+      FROM rnt_user_roles
+      ORDER BY role_id ASC;
+    `;
+    const { rows } = await this.pool.query(sql);
+    return rows.map((r: any) => ({
+      roleId: Number(r.role_id),
+      roleName: r.role_name,
+      description: r.description || null,
+    }));
+  }
+
+  /**
+   * Retrieves navigation tabs, optionally filtered by a specific user role.
+   * Assembles top-level Level 1 (L1) tabs and nests child Level 2 (L2) subtabs.
+   */
+  async getNavigationTabs(roleName?: string): Promise<MenuTab[]> {
+    let sql: string;
+    const params: any[] = [];
+
+    if (roleName && roleName.trim()) {
+      sql = `
+        SELECT DISTINCT
+          t.tab_name,
+          t.tab_title,
+          t.parent_tab,
+          t.display_seq,
+          t.tab_href,
+          t.created_at,
+          t.updated_at
+        FROM rnt_menu_tabs t
+        JOIN rnt_menu_roles mr ON t.tab_name = mr.tab_name
+        JOIN rnt_user_roles ur ON mr.role_id = ur.role_id
+        WHERE UPPER(ur.role_name) = UPPER($1)
+        ORDER BY t.display_seq ASC, t.tab_title ASC;
+      `;
+      params.push(roleName.trim());
+    } else {
+      sql = `
+        SELECT
+          t.tab_name,
+          t.tab_title,
+          t.parent_tab,
+          t.display_seq,
+          t.tab_href,
+          t.created_at,
+          t.updated_at
+        FROM rnt_menu_tabs t
+        ORDER BY t.display_seq ASC, t.tab_title ASC;
+      `;
+    }
+
+    const { rows } = await this.pool.query(sql, params);
+    const tabs: MenuTab[] = rows.map((r: any) => ({
+      tabName: r.tab_name,
+      tabTitle: r.tab_title,
+      parentTab: r.parent_tab || null,
+      displaySeq: Number(r.display_seq || 0),
+      tabHref: r.tab_href || null,
+      subtabs: [],
+      createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
+      updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
+    }));
+
+    // If filtering by role, also ensure parent L1 tabs are included if child subtabs match
+    if (roleName && tabs.length > 0) {
+      const parentNamesNeeded = new Set<string>();
+      tabs.forEach((t) => {
+        if (t.parentTab) parentNamesNeeded.add(t.parentTab);
+      });
+
+      const existingNames = new Set(tabs.map((t) => t.tabName));
+      const missingParentNames = Array.from(parentNamesNeeded).filter((p) => !existingNames.has(p));
+
+      if (missingParentNames.length > 0) {
+        const parentSql = `
+          SELECT tab_name, tab_title, parent_tab, display_seq, tab_href, created_at, updated_at
+          FROM rnt_menu_tabs
+          WHERE tab_name = ANY($1)
+          ORDER BY display_seq ASC;
+        `;
+        const { rows: parentRows } = await this.pool.query(parentSql, [missingParentNames]);
+        parentRows.forEach((r: any) => {
+          tabs.push({
+            tabName: r.tab_name,
+            tabTitle: r.tab_title,
+            parentTab: r.parent_tab || null,
+            displaySeq: Number(r.display_seq || 0),
+            tabHref: r.tab_href || null,
+            subtabs: [],
+            createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
+            updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
+          });
+        });
+      }
+    }
+
+    // Assemble hierarchical L1 -> L2 tree
+    const tabMap = new Map<string, MenuTab>();
+    tabs.forEach((t) => tabMap.set(t.tabName, t));
+
+    const rootTabs: MenuTab[] = [];
+    tabs.forEach((t) => {
+      if (!t.parentTab) {
+        rootTabs.push(t);
+      } else {
+        const parent = tabMap.get(t.parentTab);
+        if (parent) {
+          parent.subtabs = parent.subtabs || [];
+          parent.subtabs.push(t);
+          parent.subtabs.sort((a, b) => a.displaySeq - b.displaySeq);
+        } else {
+          // If parent not found, treat as root
+          rootTabs.push(t);
+        }
+      }
+    });
+
+    rootTabs.sort((a, b) => a.displaySeq - b.displaySeq);
+    return rootTabs;
+  }
+
+  /**
+   * Retrieves Level 3 contextual side navigation menus, pages, and links within a tab.
+   */
+  async getMenusForTab(tabName: string): Promise<MenuSection[]> {
+    if (!tabName) throw new ValidationError('tabName is required');
+
+    // 1. Fetch menus
+    const menuSql = `
+      SELECT tab_name, menu_name, parent_tab, menu_title, display_seq, created_at, updated_at
+      FROM rnt_menus
+      WHERE tab_name = $1 OR parent_tab = $1
+      ORDER BY display_seq ASC, menu_title ASC;
+    `;
+    const { rows: menuRows } = await this.pool.query(menuSql, [tabName]);
+
+    // 2. Fetch pages for this tab
+    const pageSql = `
+      SELECT tab_name, menu_name, page_name, sub_page, page_title, display_seq
+      FROM rnt_menu_pages
+      WHERE tab_name = $1
+      ORDER BY display_seq ASC, page_title ASC;
+    `;
+    const { rows: pageRows } = await this.pool.query(pageSql, [tabName]);
+
+    // 3. Fetch links for this tab
+    const linkSql = `
+      SELECT tab_name, menu_name, link_title, link_url, display_seq, created_at, updated_at
+      FROM rnt_menu_links
+      WHERE tab_name = $1
+      ORDER BY display_seq ASC, link_title ASC;
+    `;
+    const { rows: linkRows } = await this.pool.query(linkSql, [tabName]);
+
+    return menuRows.map((m: any) => ({
+      tabName: m.tab_name,
+      menuName: m.menu_name,
+      parentTab: m.parent_tab || null,
+      menuTitle: m.menu_title,
+      displaySeq: Number(m.display_seq || 0),
+      pages: pageRows
+        .filter((p: any) => p.menu_name === m.menu_name)
+        .map((p: any) => ({
+          tabName: p.tab_name,
+          menuName: p.menu_name,
+          pageName: p.page_name,
+          subPage: p.sub_page,
+          pageTitle: p.page_title,
+          displaySeq: Number(p.display_seq || 0),
+        })),
+      links: linkRows
+        .filter((l: any) => l.menu_name === m.menu_name)
+        .map((l: any) => ({
+          tabName: l.tab_name,
+          menuName: l.menu_name,
+          linkTitle: l.link_title,
+          linkUrl: l.link_url,
+          displaySeq: Number(l.display_seq || 0),
+          createdAt: l.created_at ? new Date(l.created_at).toISOString() : undefined,
+          updatedAt: l.updated_at ? new Date(l.updated_at).toISOString() : undefined,
+        })),
+      createdAt: m.created_at ? new Date(m.created_at).toISOString() : undefined,
+      updatedAt: m.updated_at ? new Date(m.updated_at).toISOString() : undefined,
+    }));
+  }
+
+  /**
+   * Retrieves specific page content by tab, menu, and page identifier.
+   */
+  async getPageContent(
+    tabName: string,
+    menuName: string,
+    pageName: string,
+    subPage: string = '1'
+  ): Promise<MenuPage> {
+    const sql = `
+      SELECT tab_name, menu_name, page_name, sub_page, page_title, display_seq,
+             header_content, body_content, created_at, updated_at
+      FROM rnt_menu_pages
+      WHERE tab_name = $1 AND menu_name = $2 AND page_name = $3 AND sub_page = $4;
+    `;
+    const { rows } = await this.pool.query(sql, [tabName, menuName, pageName, subPage]);
+    if (rows.length === 0) {
+      throw new NotFoundError('MenuPage', `${tabName}/${menuName}/${pageName}`);
+    }
+    const r = rows[0];
+    return {
+      tabName: r.tab_name,
+      menuName: r.menu_name,
+      pageName: r.page_name,
+      subPage: r.sub_page,
+      pageTitle: r.page_title,
+      displaySeq: Number(r.display_seq || 0),
+      headerContent: r.header_content || null,
+      bodyContent: r.body_content || null,
+      createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
+      updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
+    };
+  }
+
+  /**
+   * Retrieves complete role navigation tree for client-side state hydration.
+   */
+  async getRoleNavigationTree(roleName: string): Promise<RoleNavigationTree> {
+    const cleanRole = roleName ? roleName.trim().toUpperCase() : 'MANAGER';
+
+    // Verify role exists
+    const roleSql = `SELECT role_id, role_name, description FROM rnt_user_roles WHERE UPPER(role_name) = $1;`;
+    const { rows: roleRows } = await this.pool.query(roleSql, [cleanRole]);
+    const roleDesc = roleRows.length > 0 ? roleRows[0].description : null;
+
+    const tabs = await this.getNavigationTabs(cleanRole);
+    return {
+      role: cleanRole,
+      roleDescription: roleDesc,
+      tabs,
+    };
+  }
+
+  /**
+   * Creates or updates a menu tab (administrative configuration).
+   */
+  async createTab(input: CreateTabInput): Promise<MenuTab> {
+    if (!input.tabName || !input.tabTitle) {
+      throw new ValidationError('tabName and tabTitle are required');
+    }
+
+    return this.pool.transaction(async (client) => {
+      const insertSql = `
+        INSERT INTO rnt_menu_tabs (tab_name, tab_title, parent_tab, display_seq, tab_href)
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (tab_name) DO UPDATE
+        SET tab_title = EXCLUDED.tab_title,
+            parent_tab = EXCLUDED.parent_tab,
+            display_seq = EXCLUDED.display_seq,
+            tab_href = EXCLUDED.tab_href
+        RETURNING tab_name, tab_title, parent_tab, display_seq, tab_href, created_at, updated_at;
+      `;
+      const { rows } = await client.query(insertSql, [
+        input.tabName,
+        input.tabTitle,
+        input.parentTab || null,
+        input.displaySeq || 0,
+        input.tabHref || null,
+      ]);
+
+      if (input.roles && input.roles.length > 0) {
+        for (const roleName of input.roles) {
+          const { rows: rRows } = await client.query(
+            'SELECT role_id FROM rnt_user_roles WHERE UPPER(role_name) = UPPER($1)',
+            [roleName]
+          );
+          if (rRows.length > 0) {
+            await client.query(
+              `INSERT INTO rnt_menu_roles (tab_name, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING;`,
+              [input.tabName, rRows[0].role_id]
+            );
+          }
+        }
+      }
+
+      const r = rows[0];
+      return {
+        tabName: r.tab_name,
+        tabTitle: r.tab_title,
+        parentTab: r.parent_tab || null,
+        displaySeq: Number(r.display_seq || 0),
+        tabHref: r.tab_href || null,
+        roles: input.roles,
+        subtabs: [],
+      };
+    });
+  }
+}
