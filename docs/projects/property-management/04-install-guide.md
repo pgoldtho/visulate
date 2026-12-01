@@ -303,9 +303,9 @@ chmod 600 .env
 | **`AI_DEFAULT_MODEL`** | No | `gemini-1.5-flash` | `gemini-1.5-flash` | Default vision and reasoning model |
 | **`AI_CONFIDENCE_THRESHOLD`** | No | `0.85` | `0.85` | Minimum confidence score to permit auto-staging without review flag |
 
-> **CRITICAL Password Parsing Notice**: If your database or Oracle password contains the `#` character (for example, `DBcd_0891#99`), standard `.env` parsers will treat `#` as an inline comment and truncate the password unless it is wrapped in double quotes. Always wrap passwords in quotes in `.env`:
+> **CRITICAL Password Parsing Notice**: If your database or Oracle password contains the `#` character (for example, `DBpwd#99`), standard `.env` parsers will treat `#` as an inline comment and truncate the password unless it is wrapped in double quotes. Always wrap passwords in quotes in `.env`:
 > ```env
-> DB_PASSWORD="DBcd_0891#99"
+> DB_PASSWORD="DBpwd#99"
 > ORACLE_PASSWORD="Oracle#Pass#2026!"
 > ```
 
