@@ -45,9 +45,14 @@ function runSchemaValidationTests(): void {
   // Test 3: Check set_updated_at trigger function
   assert(sql001.includes('CREATE OR REPLACE FUNCTION set_updated_at()'), 'Trigger Function: set_updated_at() defined');
 
-  // Test 4: Verify all 32 active operational tables are declared
+  // Test 4: Verify all 37 active operational and navigation tables are declared
   const expectedTables = [
     'rnt_user_roles',
+    'rnt_menu_tabs',
+    'rnt_menu_roles',
+    'rnt_menus',
+    'rnt_menu_pages',
+    'rnt_menu_links',
     'rnt_people',
     'rnt_business_units',
     'rnt_users',
@@ -80,6 +85,7 @@ function runSchemaValidationTests(): void {
     'rnt_accounts_payable',
     'rnt_ledger_entries'
   ];
+  assert(expectedTables.length === 37, 'Table Registry: Exactly 37 operational and navigation tables expected');
 
   for (const table of expectedTables) {
     const tablePattern = new RegExp(`CREATE TABLE ${table}\\s*\\(`, 'i');
@@ -101,8 +107,10 @@ function runSchemaValidationTests(): void {
     'v_ar_aging',
     'v_account_period_balances',
     'v_ledger_transactions',
-    'v_properties_summary'
+    'v_properties_summary',
+    'v_business_units_hierarchy'
   ];
+  assert(expectedViews.length === 6, 'View Registry: Exactly 6 operational views expected');
 
   for (const viewName of expectedViews) {
     const viewPattern = new RegExp(`CREATE OR REPLACE VIEW ${viewName}\\s+AS`, 'i');
@@ -114,6 +122,9 @@ function runSchemaValidationTests(): void {
   assert(sql001.includes('CONSTRAINT rnt_ledger_distinct_accounts CHECK (debit_account <> credit_account)'), 'Integrity: rnt_ledger_entries enforces distinct debit and credit accounts');
   assert(sql001.includes('agreement_id BIGINT REFERENCES rnt_tenancy_agreement(agreement_id) ON DELETE SET NULL'), 'Integrity: rnt_accounts_receivable.agreement_id is nullable');
   assert(sql001.includes('business_id BIGINT NOT NULL REFERENCES rnt_business_units(business_id) ON DELETE CASCADE'), 'Integrity: rnt_accounts_receivable has business_id');
+  assert(sql001.includes('parent_business_id BIGINT REFERENCES rnt_business_units(business_id) ON DELETE SET NULL'), 'Hierarchy: rnt_business_units.parent_business_id self-referencing FK defined');
+  assert(sql001.includes('CREATE INDEX idx_rnt_business_units_parent ON rnt_business_units(parent_business_id)'), 'Hierarchy: idx_rnt_business_units_parent index defined');
+  assert(sql002.includes('WHERE NOT (child.business_id = ANY(parent.hierarchy_path))'), 'Hierarchy: v_business_units_hierarchy includes recursive cycle detection guard');
   assert(sql002.includes('COALESCE(ar.business_id, p.business_id, t.business_id) AS business_id'), 'Views: v_ar_aging includes robust business_id');
 
   // Test 9: Zero-amount charge integrity (Section 8 tenant portion & fee concessions)
@@ -129,18 +140,26 @@ function runSchemaValidationTests(): void {
   const accountsFixture = path.join(seedsDir, 'default_accounts.json');
   const rulesFixture = path.join(seedsDir, 'default_pt_rules.json');
   const paymentTypesFixture = path.join(seedsDir, 'payment_types.json');
+  const userRolesFixture = path.join(seedsDir, 'user_roles.json');
+  const navMenusFixture = path.join(seedsDir, 'navigation_menus.json');
 
   assert(fs.existsSync(accountsFixture), 'Fixture: default_accounts.json exists');
   assert(fs.existsSync(rulesFixture), 'Fixture: default_pt_rules.json exists');
   assert(fs.existsSync(paymentTypesFixture), 'Fixture: payment_types.json exists');
+  assert(fs.existsSync(userRolesFixture), 'Fixture: user_roles.json exists');
+  assert(fs.existsSync(navMenusFixture), 'Fixture: navigation_menus.json exists');
 
   const accountsData = JSON.parse(fs.readFileSync(accountsFixture, 'utf-8'));
   const rulesData = JSON.parse(fs.readFileSync(rulesFixture, 'utf-8'));
   const paymentTypesData = JSON.parse(fs.readFileSync(paymentTypesFixture, 'utf-8'));
+  const userRolesData = JSON.parse(fs.readFileSync(userRolesFixture, 'utf-8'));
+  const navMenusData = JSON.parse(fs.readFileSync(navMenusFixture, 'utf-8'));
 
   assert(Array.isArray(accountsData) && accountsData.length > 20, `Fixture: default_accounts has ${accountsData.length} accounts (>20)`);
   assert(Array.isArray(rulesData) && rulesData.length > 10, `Fixture: default_pt_rules has ${rulesData.length} rules (>10)`);
   assert(Array.isArray(paymentTypesData) && paymentTypesData.length > 10, `Fixture: payment_types has ${paymentTypesData.length} types (>10)`);
+  assert(Array.isArray(userRolesData) && userRolesData.length === 10, `Fixture: user_roles has ${userRolesData.length} canonical roles (==10)`);
+  assert(Array.isArray(navMenusData) && navMenusData.length >= 25, `Fixture: navigation_menus has ${navMenusData.length} menu items (>=25)`);
 
   console.log('\n====================================================');
   console.log(`Summary: ${passCount} PASSED, ${failCount} FAILED`);

@@ -3,6 +3,7 @@ import { ref, onMounted } from 'vue'
 import { useRoute } from '#imports'
 import { usePropertiesStore } from '@/stores/properties'
 import { useCopilotStore } from '@/stores/copilot'
+import { useNavigationStore } from '@/stores/navigation'
 import TransactionCopilotModal from '@/components/ai/TransactionCopilotModal.vue'
 import {
   LayoutDashboard,
@@ -20,6 +21,7 @@ import {
 const route = useRoute()
 const propertiesStore = usePropertiesStore()
 const copilotStore = useCopilotStore()
+const navStore = useNavigationStore()
 
 const isMobileNavOpen = ref(false)
 
@@ -27,6 +29,8 @@ onMounted(async () => {
   if (propertiesStore.businessUnits.length === 0) {
     await propertiesStore.fetchBusinessUnits()
   }
+  await navStore.fetchRoles()
+  await navStore.fetchNavigationForActiveRole()
 })
 
 const navLinks = [
@@ -97,6 +101,20 @@ function isCurrentRoute(path: string): boolean {
           <Sparkles class="h-3.5 w-3.5 text-indigo-600" />
           <span class="hidden sm:inline">Transaction Copilot</span>
         </button>
+
+        <!-- Role Persona Switcher (RBAC) -->
+        <div class="hidden sm:flex items-center space-x-1.5 bg-slate-100 rounded-lg py-1 px-2.5 border border-slate-200">
+          <span class="text-[10px] font-bold text-slate-500 uppercase">Role:</span>
+          <select
+            :value="navStore.activeRole"
+            @change="(e: any) => navStore.setRole(e.target.value)"
+            class="text-xs font-semibold text-indigo-700 bg-transparent border-0 focus:ring-0 cursor-pointer p-0"
+          >
+            <option v-for="r in navStore.availableRoles" :key="r.roleId" :value="r.roleName">
+              {{ r.roleName }}
+            </option>
+          </select>
+        </div>
 
         <!-- User Profile Pill -->
         <div class="flex items-center space-x-2 text-sm text-slate-700 bg-slate-100 py-1 px-2.5 rounded-full">

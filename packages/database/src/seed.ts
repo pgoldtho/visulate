@@ -37,21 +37,42 @@ export interface PaymentTypeSeed {
   is_income?: boolean;
 }
 
+export interface UserRoleSeed {
+  role_id: number;
+  role_name: string;
+  description?: string;
+}
+
+export interface NavigationMenuSeed {
+  tab_name: string;
+  tab_title: string;
+  parent_tab?: string | null;
+  display_seq?: number;
+  tab_href?: string | null;
+  roles?: string[];
+}
+
 export async function runSeed(dryRun: boolean = false): Promise<void> {
   const seedsDir = path.resolve(__dirname, '../seeds');
   
   const accountsPath = path.join(seedsDir, 'default_accounts.json');
   const rulesPath = path.join(seedsDir, 'default_pt_rules.json');
   const paymentTypesPath = path.join(seedsDir, 'payment_types.json');
+  const userRolesPath = path.join(seedsDir, 'user_roles.json');
+  const navMenusPath = path.join(seedsDir, 'navigation_menus.json');
 
   console.log('[seed] Validating JSON fixtures...');
   const accounts: AccountSeed[] = JSON.parse(fs.readFileSync(accountsPath, 'utf-8'));
   const rules: PostingRuleSeed[] = JSON.parse(fs.readFileSync(rulesPath, 'utf-8'));
   const paymentTypes: PaymentTypeSeed[] = JSON.parse(fs.readFileSync(paymentTypesPath, 'utf-8'));
+  const userRoles: UserRoleSeed[] = JSON.parse(fs.readFileSync(userRolesPath, 'utf-8'));
+  const navMenus: NavigationMenuSeed[] = JSON.parse(fs.readFileSync(navMenusPath, 'utf-8'));
 
   console.log(`[seed] Loaded ${accounts.length} default accounts.`);
   console.log(`[seed] Loaded ${paymentTypes.length} standard payment types.`);
   console.log(`[seed] Loaded ${rules.length} posting rules.`);
+  console.log(`[seed] Loaded ${userRoles.length} canonical user roles.`);
+  console.log(`[seed] Loaded ${navMenus.length} navigation menu tabs.`);
 
   // Validation assertions
   const validAccountTypes = new Set(['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE']);
@@ -65,6 +86,16 @@ export async function runSeed(dryRun: boolean = false): Promise<void> {
   for (const rule of rules) {
     if (!validTxTypes.has(rule.transaction_type)) {
       throw new Error(`Invalid transaction_type "${rule.transaction_type}" in rule ${rule.rule_id || rule.payment_type_name}`);
+    }
+  }
+
+  if (userRoles.length < 10) {
+    throw new Error(`Expected at least 10 canonical user roles, found ${userRoles.length}`);
+  }
+
+  for (const tab of navMenus) {
+    if (!tab.tab_name || !tab.tab_title) {
+      throw new Error(`Invalid navigation menu tab entry: missing tab_name or tab_title`);
     }
   }
 
@@ -86,7 +117,54 @@ export async function runSeed(dryRun: boolean = false): Promise<void> {
     await client.query('BEGIN');
     console.log('[seed] Connected to database, synchronizing seed catalogs...');
 
-    // Fetch all business units
+    // 1. Seed global user roles
+    console.log('[seed] Synchronizing canonical user roles...');
+    for (const role of userRoles) {
+      await client.query(`
+        INSERT INTO rnt_user_roles (role_id, role_name, description)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (role_name) DO UPDATE
+        SET description = EXCLUDED.description;
+      `, [role.role_id, role.role_name, role.description || null]);
+    }
+
+    // 2. Seed navigation menu tabs and role access mappings
+    console.log('[seed] Synchronizing navigation menu hierarchy and role permissions...');
+    const sortedTabs = [...navMenus].sort((a, b) => {
+      if (!a.parent_tab && b.parent_tab) return -1;
+      if (a.parent_tab && !b.parent_tab) return 1;
+      return (a.display_seq || 0) - (b.display_seq || 0);
+    });
+
+    for (const tab of sortedTabs) {
+      await client.query(`
+        INSERT INTO rnt_menu_tabs (tab_name, tab_title, parent_tab, display_seq, tab_href)
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (tab_name) DO UPDATE
+        SET tab_title = EXCLUDED.tab_title,
+            parent_tab = EXCLUDED.parent_tab,
+            display_seq = EXCLUDED.display_seq,
+            tab_href = EXCLUDED.tab_href;
+      `, [tab.tab_name, tab.tab_title, tab.parent_tab || null, tab.display_seq || 0, tab.tab_href || null]);
+
+      if (tab.roles && tab.roles.length > 0) {
+        for (const roleCode of tab.roles) {
+          const { rows: roleRows } = await client.query<{ role_id: number }>(
+            'SELECT role_id FROM rnt_user_roles WHERE role_name = $1',
+            [roleCode]
+          );
+          if (roleRows.length > 0) {
+            await client.query(`
+              INSERT INTO rnt_menu_roles (tab_name, role_id)
+              VALUES ($1, $2)
+              ON CONFLICT (tab_name, role_id) DO NOTHING;
+            `, [tab.tab_name, roleRows[0].role_id]);
+          }
+        }
+      }
+    }
+
+    // Fetch all business units for per-BU accounting catalogs
     const { rows: bus } = await client.query<{ business_id: number; business_name: string }>(
       'SELECT business_id, business_name FROM rnt_business_units'
     );

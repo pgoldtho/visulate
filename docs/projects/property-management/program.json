@@ -46,7 +46,7 @@
           "status": "draft"
         }
       ],
-      "approvedAt": "2026-11-27T18:40:30.734Z",
+      "approvedAt": "2026-12-01T18:30:06.030Z",
       "approvedBy": "user"
     }
   },
@@ -54,12 +54,12 @@
     {
       "id": "wp-01-schema",
       "title": "Target PostgreSQL Schema & Migration Scripts",
-      "summary": "Target PostgreSQL 16+ DDL migrations (32 operational tables including RBAC, suppliers, valuation log, and Section 8), PostGIS spatial types, audit triggers, ANSI views, migration & seed runners, and accounting fixtures with 100% legacy parity.",
+      "summary": "Target PostgreSQL 16+ DDL migrations (37 operational and navigation tables including RBAC, suppliers, valuation log, Section 8, and 5 navigation menu tables), PostGIS spatial types, audit triggers, ANSI views, migration & seed runners, and accounting fixtures with 100% legacy parity.",
       "designDoc": "docs/projects/property-management/02-designs/01-core-schema-tdd.md",
       "specPath": "docs/projects/property-management/02-designs/work-packages/wp-01-schema.md",
       "targetRepo": "visulate",
       "branch": "feat/wp-01-schema",
-      "status": "done",
+      "status": "review",
       "scope": [
         "schema",
         "database",
@@ -72,12 +72,12 @@
     {
       "id": "wp-02-data-migration",
       "title": "Oracle to PostgreSQL Data Extraction & Loading Pipeline",
-      "summary": "Self-contained native Python streaming ETL pipeline (python-oracledb pure thin mode + psycopg3 memory COPY streaming) from Oracle to PostgreSQL through 2025-12-31 cutoff with sequence synchronization.",
+      "summary": "Self-contained native Python streaming ETL pipeline (python-oracledb pure thin mode + psycopg3 memory COPY streaming) across all 37 operational and navigation tables from Oracle to PostgreSQL through 2025-12-31 cutoff with sequence synchronization.",
       "designDoc": "docs/projects/property-management/02-designs/data-migration-plan.md",
       "specPath": "docs/projects/property-management/02-designs/work-packages/wp-02-data-migration.md",
       "targetRepo": "visulate",
       "branch": "feat/wp-02-data-migration",
-      "status": "done",
+      "status": "review",
       "scope": [
         "data-migration",
         "etl",
@@ -192,6 +192,6 @@
     }
   ],
   "createdAt": "2026-11-25T16:32:03.044Z",
-  "updatedAt": "2026-11-29T20:32:53.003Z",
+  "updatedAt": "2026-12-01T18:43:25.635349+00:00",
   "installGuidePath": "docs/projects/property-management/04-install-guide.md"
 }

@@ -1,0 +1,290 @@
+[
+  {
+    "tab_name": "home",
+    "tab_title": "Business",
+    "parent_tab": null,
+    "display_seq": 10,
+    "tab_href": "/business/summary",
+    "roles": ["OWNER", "MANAGER", "MANAGER_OWNER", "BUSINESS_OWNER", "BUYER", "BOOKKEEPING", "ADMIN"]
+  },
+  {
+    "tab_name": "property_home_summary",
+    "tab_title": "Snapshot",
+    "parent_tab": "home",
+    "display_seq": 10,
+    "tab_href": "/business/summary",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "property_business_units",
+    "tab_title": "Business units",
+    "parent_tab": "home",
+    "display_seq": 20,
+    "tab_href": "/business/units",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "property_partners",
+    "tab_title": "Partners",
+    "parent_tab": "home",
+    "display_seq": 30,
+    "tab_href": "/business/partners",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "property_supplier",
+    "tab_title": "Vendors",
+    "parent_tab": "home",
+    "display_seq": 40,
+    "tab_href": "/business/vendors",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "property_section8",
+    "tab_title": "Section 8",
+    "parent_tab": "home",
+    "display_seq": 50,
+    "tab_href": "/business/section8",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "business_reports",
+    "tab_title": "Reports",
+    "parent_tab": "home",
+    "display_seq": 60,
+    "tab_href": "/business/reports",
+    "roles": ["MANAGER_OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "property",
+    "tab_title": "Property",
+    "parent_tab": null,
+    "display_seq": 20,
+    "tab_href": "/properties",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "property_sales",
+    "tab_title": "Sales Listing",
+    "parent_tab": "property",
+    "display_seq": 10,
+    "tab_href": "/properties/sales",
+    "roles": ["BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "property_details",
+    "tab_title": "Property",
+    "parent_tab": "property",
+    "display_seq": 20,
+    "tab_href": "/properties",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "property_estimates",
+    "tab_title": "Estimates",
+    "parent_tab": "property",
+    "display_seq": 30,
+    "tab_href": "/properties/estimates",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "property_finance",
+    "tab_title": "Finance",
+    "parent_tab": "property",
+    "display_seq": 40,
+    "tab_href": "/properties/finance",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "property_expence",
+    "tab_title": "Expense",
+    "parent_tab": "property",
+    "display_seq": 50,
+    "tab_href": "/properties/expenses",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "property_summary",
+    "tab_title": "Summary",
+    "parent_tab": "property",
+    "display_seq": 60,
+    "tab_href": "/properties/summary",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "tenant",
+    "tab_title": "Tenant",
+    "parent_tab": null,
+    "display_seq": 30,
+    "tab_href": "/tenants",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "tenant_peoples",
+    "tab_title": "People",
+    "parent_tab": "tenant",
+    "display_seq": 10,
+    "tab_href": "/tenants/people",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "tenant_agreements",
+    "tab_title": "Agreements",
+    "parent_tab": "tenant",
+    "display_seq": 20,
+    "tab_href": "/tenants/agreements",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "tenant_tenants",
+    "tab_title": "Tenants",
+    "parent_tab": "tenant",
+    "display_seq": 30,
+    "tab_href": "/tenants",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "tenant_actions",
+    "tab_title": "Actions",
+    "parent_tab": "tenant",
+    "display_seq": 40,
+    "tab_href": "/tenants/actions",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "payment",
+    "tab_title": "Payment",
+    "parent_tab": null,
+    "display_seq": 40,
+    "tab_href": "/financials",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "payment_accounts",
+    "tab_title": "Accounts",
+    "parent_tab": "payment",
+    "display_seq": 10,
+    "tab_href": "/financials/accounts",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "payment_rules",
+    "tab_title": "Rules",
+    "parent_tab": "payment",
+    "display_seq": 20,
+    "tab_href": "/financials/rules",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "payment_receiveable",
+    "tab_title": "Receiveable",
+    "parent_tab": "payment",
+    "display_seq": 30,
+    "tab_href": "/financials/receivables",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "payment_payable",
+    "tab_title": "Payable",
+    "parent_tab": "payment",
+    "display_seq": 40,
+    "tab_href": "/financials/payables",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "payment_journal",
+    "tab_title": "Journal",
+    "parent_tab": "payment",
+    "display_seq": 50,
+    "tab_href": "/financials/journal",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "payment_ledger",
+    "tab_title": "Ledger",
+    "parent_tab": "payment",
+    "display_seq": 60,
+    "tab_href": "/financials/ledger",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "payment_reports",
+    "tab_title": "Reports",
+    "parent_tab": "payment",
+    "display_seq": 70,
+    "tab_href": "/financials/reports",
+    "roles": ["MANAGER", "MANAGER_OWNER", "BOOKKEEPING", "OWNER", "BUYER", "BUSINESS_OWNER", "ADMIN"]
+  },
+  {
+    "tab_name": "advertise",
+    "tab_title": "Advertise",
+    "parent_tab": null,
+    "display_seq": 50,
+    "tab_href": "/advertise",
+    "roles": ["ADVERTISE", "ADMIN"]
+  },
+  {
+    "tab_name": "advertise_properties",
+    "tab_title": "My Properties",
+    "parent_tab": "advertise",
+    "display_seq": 10,
+    "tab_href": "/advertise/properties",
+    "roles": ["ADVERTISE", "ADMIN"]
+  },
+  {
+    "tab_name": "advertise_agreements",
+    "tab_title": "Rental Agreements",
+    "parent_tab": "advertise",
+    "display_seq": 20,
+    "tab_href": "/advertise/agreements",
+    "roles": ["ADVERTISE", "ADMIN"]
+  },
+  {
+    "tab_name": "admin",
+    "tab_title": "Admin",
+    "parent_tab": null,
+    "display_seq": 60,
+    "tab_href": "/admin",
+    "roles": ["ADMIN"]
+  },
+  {
+    "tab_name": "admin_users",
+    "tab_title": "Users",
+    "parent_tab": "admin",
+    "display_seq": 10,
+    "tab_href": "/admin/users",
+    "roles": ["ADMIN"]
+  },
+  {
+    "tab_name": "admin_assignments",
+    "tab_title": "Assignments",
+    "parent_tab": "admin",
+    "display_seq": 20,
+    "tab_href": "/admin/assignments",
+    "roles": ["ADMIN"]
+  },
+  {
+    "tab_name": "admin_business_units",
+    "tab_title": "Business Units",
+    "parent_tab": "admin",
+    "display_seq": 30,
+    "tab_href": "/admin/business-units",
+    "roles": ["ADMIN"]
+  },
+  {
+    "tab_name": "admin_messages",
+    "tab_title": "Messages",
+    "parent_tab": "admin",
+    "display_seq": 40,
+    "tab_href": "/admin/messages",
+    "roles": ["ADMIN"]
+  },
+  {
+    "tab_name": "admin_menus",
+    "tab_title": "Menus",
+    "parent_tab": "admin",
+    "display_seq": 50,
+    "tab_href": "/admin/menus",
+    "roles": ["ADMIN"]
+  }
+]

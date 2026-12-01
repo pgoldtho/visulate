@@ -34,6 +34,14 @@ export class MockDatabasePool implements IDatabasePool {
   public agreementActions: Map<string, any> = new Map();
   public businessUnits: Map<string, any> = new Map();
 
+  // Navigation & Role Stores
+  public userRoles: Map<string, any> = new Map();
+  public menuTabs: Map<string, any> = new Map();
+  public menuRoles: Map<string, any> = new Map();
+  public menus: Map<string, any> = new Map();
+  public menuPages: Map<string, any> = new Map();
+  public menuLinks: Map<string, any> = new Map();
+
   // Accounting & Financial Stores
   public accounts: Map<string, any> = new Map();
   public accountPeriods: Map<string, any> = new Map();
@@ -93,9 +101,10 @@ export class MockDatabasePool implements IDatabasePool {
     this.accountPeriods.set('1', { period_id: '1', business_id: '1', start_date: '2025-01-01', end_date: '2025-12-31', closed_yn: 'Y' });
     this.accountPeriods.set('2', { period_id: '2', business_id: '1', start_date: '2026-01-01', end_date: '2026-12-31', closed_yn: 'N' });
 
-    // Business Units
+    // Business Units (Root & Child Hierarchy)
     this.businessUnits.set('1', {
       business_id: '1',
+      parent_business_id: null,
       business_name: 'Brevard Property Management LLC',
       tax_id: '12-3456789',
       contact_name: 'Property Manager',
@@ -111,6 +120,7 @@ export class MockDatabasePool implements IDatabasePool {
     });
     this.businessUnits.set('2', {
       business_id: '2',
+      parent_business_id: '1',
       business_name: 'Space Coast Rentals Inc',
       tax_id: '98-7654321',
       contact_name: 'Operations Lead',
@@ -123,6 +133,63 @@ export class MockDatabasePool implements IDatabasePool {
       active_yn: 'Y',
       created_at: new Date('2024-01-01'),
       updated_at: new Date('2024-01-01'),
+    });
+
+    // Navigation & User Roles
+    const roles = [
+      { role_id: 1, role_name: 'ADMIN', description: 'System Administrator' },
+      { role_id: 2, role_name: 'MANAGER', description: 'Property Manager' },
+      { role_id: 3, role_name: 'OWNER', description: 'Property Owner' },
+      { role_id: 4, role_name: 'MANAGER_OWNER', description: 'Owner Manager' },
+      { role_id: 5, role_name: 'BUSINESS_OWNER', description: 'Business Owner' },
+      { role_id: 6, role_name: 'BOOKKEEPING', description: 'Bookkeeper' },
+      { role_id: 7, role_name: 'BUYER', description: 'Acquisition Specialist' },
+    ];
+    for (const r of roles) this.userRoles.set(r.role_name, r);
+
+    const tabs = [
+      { tab_name: 'home', tab_title: 'Business', parent_tab: null, display_seq: 10, tab_href: '/business/summary' },
+      { tab_name: 'property_home_summary', tab_title: 'Snapshot', parent_tab: 'home', display_seq: 10, tab_href: '/business/summary' },
+      { tab_name: 'property_business_units', tab_title: 'Business units', parent_tab: 'home', display_seq: 20, tab_href: '/business/units' },
+      { tab_name: 'properties', tab_title: 'Properties', parent_tab: null, display_seq: 20, tab_href: '/properties' },
+      { tab_name: 'financials', tab_title: 'Financials', parent_tab: null, display_seq: 30, tab_href: '/financials' },
+    ];
+    for (const t of tabs) this.menuTabs.set(t.tab_name, t);
+
+    // Mappings: MANAGER gets home, properties; OWNER gets home, financials
+    this.menuRoles.set('home:MANAGER', { tab_name: 'home', role_id: 2 });
+    this.menuRoles.set('property_home_summary:MANAGER', { tab_name: 'property_home_summary', role_id: 2 });
+    this.menuRoles.set('property_business_units:MANAGER', { tab_name: 'property_business_units', role_id: 2 });
+    this.menuRoles.set('properties:MANAGER', { tab_name: 'properties', role_id: 2 });
+
+    this.menuRoles.set('home:OWNER', { tab_name: 'home', role_id: 3 });
+    this.menuRoles.set('property_home_summary:OWNER', { tab_name: 'property_home_summary', role_id: 3 });
+    this.menuRoles.set('financials:OWNER', { tab_name: 'financials', role_id: 3 });
+
+    // Level 3 Menus
+    this.menus.set('home:overview', {
+      tab_name: 'home',
+      menu_name: 'overview',
+      parent_tab: null,
+      menu_title: 'Portfolio Overview',
+      display_seq: 10,
+    });
+    this.menuPages.set('home:overview:dashboard:1', {
+      tab_name: 'home',
+      menu_name: 'overview',
+      page_name: 'dashboard',
+      sub_page: '1',
+      page_title: 'Executive Dashboard',
+      display_seq: 10,
+      header_content: '<h1>Executive Metrics</h1>',
+      body_content: '<p>Consolidated operational summary</p>',
+    });
+    this.menuLinks.set('home:overview:External Report', {
+      tab_name: 'home',
+      menu_name: 'overview',
+      link_title: 'External Report',
+      link_url: 'https://visulate.com/reports',
+      display_seq: 10,
     });
   }
 
@@ -382,6 +449,119 @@ export class MockDatabasePool implements IDatabasePool {
         return { ...bu, property_count: propCount };
       });
       return mockResult<T>(results, results.length);
+    }
+
+    // 12d. INSERT INTO rnt_business_units
+    if (trimmed.includes('INSERT INTO rnt_business_units')) {
+      const id = this.nextId();
+      const now = new Date();
+      const bu = {
+        business_id: id,
+        parent_business_id: params[0]?.toString() || null,
+        business_name: params[1],
+        tax_id: params[2] || null,
+        contact_name: params[3] || null,
+        contact_phone: params[4] || null,
+        contact_email: params[5] || null,
+        address1: params[6] || null,
+        address2: params[7] || null,
+        city: params[8] || null,
+        state: params[9] || null,
+        zipcode: params[10] || null,
+        active_yn: params[11] || 'Y',
+        created_at: now,
+        updated_at: now,
+      };
+      this.businessUnits.set(id, bu);
+      return mockResult<T>([bu], 1);
+    }
+
+    // 12e. SELECT FROM v_business_units_hierarchy
+    if (trimmed.includes('FROM v_business_units_hierarchy')) {
+      const rows = [
+        {
+          business_id: '1',
+          parent_business_id: null,
+          business_name: 'Brevard Property Management LLC',
+          level_business: 1,
+          hierarchy_path: ['1'],
+          root_portfolio_id: '1',
+          root_portfolio_name: 'Brevard Property Management LLC',
+          active_yn: 'Y',
+        },
+        {
+          business_id: '2',
+          parent_business_id: '1',
+          business_name: 'Space Coast Rentals Inc',
+          level_business: 2,
+          hierarchy_path: ['1', '2'],
+          root_portfolio_id: '1',
+          root_portfolio_name: 'Brevard Property Management LLC',
+          active_yn: 'Y',
+        },
+      ];
+      return mockResult<T>(rows, rows.length);
+    }
+
+    // 12f. Navigation: SELECT FROM rnt_user_roles
+    if (trimmed.includes('FROM rnt_user_roles')) {
+      if (trimmed.includes('UPPER(role_name) = $1') || trimmed.includes('UPPER(role_name) = UPPER($1)')) {
+        const queryRole = params[0]?.toString().toUpperCase();
+        const role = this.userRoles.get(queryRole);
+        return mockResult<T>(role ? [role] : []);
+      }
+      const roles = Array.from(this.userRoles.values());
+      return mockResult<T>(roles, roles.length);
+    }
+
+    // 12g. Navigation: SELECT FROM rnt_menu_tabs
+    if (trimmed.includes('FROM rnt_menu_tabs')) {
+      if (trimmed.includes('rnt_menu_roles') && trimmed.includes('UPPER(ur.role_name) = UPPER($1)')) {
+        const roleName = params[0]?.toString().toUpperCase();
+        const permittedTabs: any[] = [];
+        for (const [key, mr] of this.menuRoles.entries()) {
+          if (key.endsWith(`:${roleName}`)) {
+            const tab = this.menuTabs.get(mr.tab_name);
+            if (tab) permittedTabs.push(tab);
+          }
+        }
+        return mockResult<T>(permittedTabs, permittedTabs.length);
+      }
+      if (trimmed.includes('tab_name = ANY($1)')) {
+        const names = params[0] as string[];
+        const matched = names.map((n) => this.menuTabs.get(n)).filter(Boolean);
+        return mockResult<T>(matched, matched.length);
+      }
+      const allTabs = Array.from(this.menuTabs.values());
+      return mockResult<T>(allTabs, allTabs.length);
+    }
+
+    // 12h. Navigation: SELECT FROM rnt_menus
+    if (trimmed.includes('FROM rnt_menus')) {
+      const tabName = params[0]?.toString();
+      const menus = Array.from(this.menus.values()).filter(
+        (m) => m.tab_name === tabName || m.parent_tab === tabName
+      );
+      return mockResult<T>(menus, menus.length);
+    }
+
+    // 12i. Navigation: SELECT FROM rnt_menu_pages
+    if (trimmed.includes('FROM rnt_menu_pages')) {
+      if (trimmed.includes('WHERE tab_name = $1 AND menu_name = $2 AND page_name = $3')) {
+        const key = `${params[0]}:${params[1]}:${params[2]}:${params[3] || '1'}`;
+        const page = this.menuPages.get(key);
+        return mockResult<T>(page ? [page] : []);
+      }
+      const tabName = params[0]?.toString();
+      const pages = Array.from(this.menuPages.values()).filter((p) => p.tab_name === tabName);
+      return mockResult<T>(pages, pages.length);
+    }
+
+    // 12j. Navigation: SELECT FROM rnt_menu_links
+    if (trimmed.includes('FROM rnt_menu_links')) {
+      const tabName = params[0]?.toString();
+      const links = Array.from(this.menuLinks.values()).filter((l) => l.tab_name === tabName);
+      return mockResult<T>(links, links.length);
     }
 
     // 13. INSERT INTO rnt_tenant

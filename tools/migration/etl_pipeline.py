@@ -8,7 +8,7 @@ data into the target PostgreSQL database (cmbs-postgres / property management sc
 Features:
 - Pure thin-mode python-oracledb (zero Oracle Instant Client / C library dependencies).
 - High-speed direct memory COPY streaming via psycopg3 (zero intermediate disk staging).
-- 5-Tier topological extraction and loading order across all 32 operational tables.
+- 5-Tier topological extraction and loading order across all 37 operational and navigation tables.
 - Parameterized date cutoff filtering (:date_cutoff bind variable) for financial entities.
 - Deterministic PostGIS spatial extraction via SDO_UTIL.TO_WKTGEOMETRY.
 - Password modernization flag (requires_password_reset = true).
@@ -86,7 +86,7 @@ def normalize_dedup_val(val: Any) -> Any:
 
 def build_table_definitions(cfg: MigrationConfig) -> List[Dict[str, Any]]:
     """
-    Builds and returns the deterministic 32-table migration registry organized
+    Builds and returns the deterministic 37-table migration registry organized
     in strictly non-decreasing topological dependency tiers (1 to 5).
     Every SELECT query strictly selects existing Oracle columns verified against
     the Oracle source schema dictionary (ALL_TAB_COLS) and maps them cleanly
@@ -103,6 +103,22 @@ def build_table_definitions(cfg: MigrationConfig) -> List[Dict[str, Any]]:
             "target": "rnt_user_roles",
             "columns": ["role_id", "role_name", "description"],
             "query": f"SELECT ROLE_ID, ROLE_NAME, ROLE_CODE AS DESCRIPTION FROM {schema}.RNT_USER_ROLES ORDER BY ROLE_ID",
+            "params": {},
+        },
+        {
+            "tier": 1,
+            "target": "rnt_menu_tabs",
+            "columns": ["tab_name", "tab_title", "parent_tab", "display_seq", "tab_href"],
+            "query": f"""
+                SELECT 
+                    TAB_NAME,
+                    TAB_TITLE,
+                    PARENT_TAB,
+                    NVL(DISPLAY_SEQ, 0) AS DISPLAY_SEQ,
+                    TAB_HREF
+                FROM {schema}.RNT_MENU_TABS
+                ORDER BY DISPLAY_SEQ, TAB_NAME
+            """,
             "params": {},
         },
         {
@@ -124,10 +140,16 @@ def build_table_definitions(cfg: MigrationConfig) -> List[Dict[str, Any]]:
         {
             "tier": 1,
             "target": "rnt_business_units",
-            "columns": ["business_id", "business_name", "active_yn"],
+            "columns": ["business_id", "parent_business_id", "business_name", "active_yn"],
             "query": f"""
                 SELECT 
-                    BUSINESS_ID, BUSINESS_NAME, 'Y' AS ACTIVE_YN
+                    BUSINESS_ID,
+                    CASE 
+                        WHEN PARENT_BUSINESS_ID IN (0, -1) OR PARENT_BUSINESS_ID = BUSINESS_ID THEN NULL 
+                        ELSE PARENT_BUSINESS_ID 
+                    END AS PARENT_BUSINESS_ID,
+                    BUSINESS_NAME,
+                    'Y' AS ACTIVE_YN
                 FROM {schema}.RNT_BUSINESS_UNITS
                 ORDER BY BUSINESS_ID
             """,
@@ -407,10 +429,81 @@ def build_table_definitions(cfg: MigrationConfig) -> List[Dict[str, Any]]:
             """,
             "params": {},
         },
+        {
+            "tier": 2,
+            "target": "rnt_menu_roles",
+            "columns": ["tab_name", "role_id"],
+            "dedup_columns": ["tab_name", "role_id"],
+            "query": f"""
+                SELECT 
+                    TAB_NAME,
+                    ROLE_ID
+                FROM {schema}.RNT_MENU_ROLES
+                ORDER BY TAB_NAME, ROLE_ID
+            """,
+            "params": {},
+        },
+        {
+            "tier": 2,
+            "target": "rnt_menus",
+            "columns": ["tab_name", "menu_name", "parent_tab", "menu_title", "display_seq"],
+            "dedup_columns": ["tab_name", "menu_name"],
+            "query": f"""
+                SELECT 
+                    TAB_NAME,
+                    MENU_NAME,
+                    PARENT_TAB,
+                    MENU_TITLE,
+                    NVL(DISPLAY_SEQ, 0) AS DISPLAY_SEQ
+                FROM {schema}.RNT_MENUS
+                ORDER BY TAB_NAME, DISPLAY_SEQ, MENU_NAME
+            """,
+            "params": {},
+        },
 
         # =====================================================================
         # TIER 3: Units, Values, Loans, Rules & Tenant Payments
         # =====================================================================
+        {
+            "tier": 3,
+            "target": "rnt_menu_pages",
+            "columns": [
+                "tab_name", "menu_name", "page_name", "sub_page",
+                "page_title", "display_seq", "header_content", "body_content"
+            ],
+            "dedup_columns": ["tab_name", "menu_name", "page_name", "sub_page"],
+            "query": f"""
+                SELECT 
+                    TAB_NAME,
+                    MENU_NAME,
+                    PAGE_NAME,
+                    NVL(SUB_PAGE, '1') AS SUB_PAGE,
+                    PAGE_TITLE,
+                    NVL(DISPLAY_SEQ, 0) AS DISPLAY_SEQ,
+                    CASE WHEN HEADER_CONTENT IS NOT NULL THEN HEADER_CONTENT.getClobVal() ELSE NULL END AS HEADER_CONTENT,
+                    BODY_CONTENT
+                FROM {schema}.RNT_MENU_PAGES
+                ORDER BY TAB_NAME, MENU_NAME, DISPLAY_SEQ, PAGE_NAME, SUB_PAGE
+            """,
+            "params": {},
+        },
+        {
+            "tier": 3,
+            "target": "rnt_menu_links",
+            "columns": ["tab_name", "menu_name", "link_title", "link_url", "display_seq"],
+            "dedup_columns": ["tab_name", "menu_name", "link_title"],
+            "query": f"""
+                SELECT 
+                    TAB_NAME,
+                    MENU_NAME,
+                    LINK_TITLE,
+                    LINK_URL,
+                    NVL(DISPLAY_SEQ, 0) AS DISPLAY_SEQ
+                FROM {schema}.RNT_MENU_LINKS
+                ORDER BY TAB_NAME, MENU_NAME, DISPLAY_SEQ, LINK_TITLE
+            """,
+            "params": {},
+        },
         {
             "tier": 3,
             "target": "rnt_user_assignments",
@@ -1070,7 +1163,7 @@ class ETLRunner:
         self.table_defs = build_table_definitions(self.cfg)
 
     def run_all(self, ora_conn: Any = None, pg_conn: Any = None) -> bool:
-        """Executes full pipeline streaming across all 32 tables."""
+        """Executes full pipeline streaming across all 37 tables."""
         logger.info(
             "Starting Visulate Property Management ETL Pipeline [Env: %s, DryRun: %s, Truncate: %s, Tables: %d]",
             self.cfg.env_target,

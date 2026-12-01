@@ -34,8 +34,8 @@ A fundamental principle of this migration is strict environmental staging:
 ### 1.2 Baseline Sizing & Operational Metrics (Measured on `pdb22` / `pdb21`)
 Based on the deterministic assessment of `RNTMGR2`:
 - **Full Monolithic Schema**: 147–149 tables, 497k–9.2M rows, 2.52 GB–17 GB total data segment size.
-- **In-Scope Operational Subset**: 32 active domain tables encompassing business units, properties, units, tenants, leases, accounts receivable, payments, accounts payable, and general ledger journals.
-- **Measured Operational Volume**: Approximately 260,000 records (< 450 MB total segment size).
+- **In-Scope Operational Subset**: 37 active tables (32 domain tables + 5 navigation menu tables) encompassing business units, navigation tabs/roles/menus, properties, units, tenants, leases, accounts receivable, payments, accounts payable, and general ledger journals.
+- **Measured Operational Volume**: Approximately 262,000 records (< 455 MB total segment size).
 - **Historical Data Cutoff**: The Oracle database contains complete operational history through **December 31, 2025**.
 - **Interim Parallel Operations**: The organization operated Yardi during 2026–2027. The target system will operate in parallel with Yardi during an onboarding phase before final cutover. Data for 2026–2027 will be backfilled via the AI Yardi ingestion module.
 
@@ -47,12 +47,17 @@ Based on the deterministic assessment of `RNTMGR2`:
 
 | Functional Domain | Target Table | Estimated Source Rows | Data Size Estimate | LOB / Special Handling |
 | :--- | :--- | ---: | ---: | :--- |
-| **Security & Business Units** | `rnt_business_units` | ~229 | < 1 MB | Standard text & contact fields |
+| **Security & Business Units** | `rnt_business_units` | ~229 | < 1 MB | Self-referencing tree (`parent_business_id`); maps legacy Oracle `0` to `NULL`; preserves hierarchy for user context model |
 | | `rnt_people` | ~610 | ~2 MB | SSN/Tax IDs handled securely |
 | | `rnt_users` | ~106 | < 1 MB | Legacy passwords imported with `requires_password_reset = true` |
 | | `rnt_user_roles` | ~10 | < 1 MB | RBAC role mappings |
 | | `rnt_user_assignments` | ~290 | < 1 MB | Multi-tenant RBAC assignments |
 | | `rnt_people_bu` | ~809 | < 1 MB | Contact-to-business-unit junction |
+| **Role-Based Navigation & Menus** | `rnt_menu_tabs` | ~65 | < 1 MB | L1 and L2 navigation tabs and hierarchy |
+| | `rnt_menu_roles` | ~180 | < 1 MB | Role-based navigation permissions |
+| | `rnt_menus` | ~45 | < 1 MB | L3 contextual navigation menus |
+| | `rnt_menu_pages` | ~35 | < 1 MB | Page definitions; `XMLTYPE` header serialized to CLOB |
+| | `rnt_menu_links` | ~40 | < 1 MB | Contextual menu hypertext links |
 | **Properties & Units** | `rnt_properties` | ~768 | ~5 MB | PostGIS geometry conversion via `COALESCE(pr.GEO_LOCATION, pr.GEO_COORDINATES)`; loose `prop_id` |
 | | `rnt_property_units` | ~1,528 | ~3 MB | Unit numbers, target rents, bed/bath counts |
 | | `rnt_property_photos` | ~529 | ~95 MB | Oracle `BLOB` -> Google Drive / GCS / Local storage (`STORAGE_DRIVER=local`) URL or PostgreSQL `bytea` |
@@ -85,7 +90,7 @@ The following tables in `RNTMGR2` are excluded from operational migration:
 - **County Public Records**: `PR_PROPERTIES`, `PR_LOCATIONS`, `PR_CORPORATIONS`, `PR_PROPERTY_SALES`, `PR_PRINCIPALS`, `PR_TAXES`, `PR_OWNERS` (~15 GB in production).
 - **MLS Feeds & Photos**: `MLS_LISTINGS`, `MLS_LISTINGS_ARCHIVE`, `MLS_PHOTOS_ARCHIVE`, `MLS_RETS_RESPONSES` (~3.1 GB archive).
 - **Oracle Internal & Text Tables**: `DR$*` tables, `MDRT_*$` and `MDXT_*$` spatial index tables.
-- **Dynamic CMS**: `RNT_MENUS`, `RNT_MENU_PAGES`, `RNT_MENU_ROLES`, `RNT_MENU_TABS`.
+- **Legacy Auxiliary CMS Pages**: `RNT_MLS_COUNTY_PAGES` (19 rows; obsolete county experimental page cache absent from production).
 
 ---
 
@@ -185,45 +190,50 @@ To maintain relational integrity, avoid foreign key constraint violations, and p
 ```
 TIER 1: Core Foundation (Zero Foreign Key Dependencies)
   ├── 1. rnt_user_roles
-  ├── 2. rnt_people
-  ├── 3. rnt_business_units
-  ├── 4. rnt_suppliers_all
-  └── 5. rnt_section8_offices
+  ├── 2. rnt_menu_tabs (self-referencing parent_tab loaded with session_replication_role = 'replica')
+  ├── 3. rnt_people
+  ├── 4. rnt_business_units (self-referencing parent_business_id loaded with session_replication_role = 'replica')
+  ├── 5. rnt_suppliers_all
+  └── 6. rnt_section8_offices
 
-TIER 2: Lookups, Accounts, Users & Primary Entities
-  ├── 6. rnt_users (requires_password_reset = true)
-  ├── 7. rnt_people_bu
-  ├── 8. rnt_bu_suppliers
-  ├── 9. rnt_section8_offices_bu
-  ├── 10. rnt_doc_templates
-  ├── 11. rnt_properties (with PostGIS WKT geom extraction)
-  ├── 12. rnt_tenant
-  ├── 13. rnt_leads
-  ├── 14. rnt_accounts
-  ├── 15. rnt_account_periods
-  └── 16. rnt_payment_types
+TIER 2: Lookups, Accounts, Users, Navigation Menus & Primary Entities
+  ├── 7. rnt_users (requires_password_reset = true)
+  ├── 8. rnt_people_bu
+  ├── 9. rnt_bu_suppliers
+  ├── 10. rnt_section8_offices_bu
+  ├── 11. rnt_doc_templates
+  ├── 12. rnt_properties (with PostGIS WKT geom extraction)
+  ├── 13. rnt_tenant
+  ├── 14. rnt_leads
+  ├── 15. rnt_accounts
+  ├── 16. rnt_account_periods
+  ├── 17. rnt_payment_types
+  ├── 18. rnt_menu_roles (tab-to-role permissions mapping)
+  └── 19. rnt_menus (L3 contextual menus)
 
-TIER 3: Property Units, Loans, Rules & Tenant Payments
-  ├── 17. rnt_user_assignments
-  ├── 18. rnt_property_units
-  ├── 19. rnt_property_value (deduplicated by property_id, trunc(value_date), value_method)
-  ├── 20. rnt_loans
-  ├── 21. rnt_lead_actions
-  ├── 22. rnt_pt_rules (deduplicated by business_id, payment_type_id, transaction_type)
-  └── 23. rnt_payments (filtered <= :date_cutoff)
+TIER 3: Property Units, Loans, Rules, Menu Content & Tenant Payments
+  ├── 20. rnt_menu_pages (page definitions and body content)
+  ├── 21. rnt_menu_links (contextual hypertext links)
+  ├── 22. rnt_user_assignments
+  ├── 23. rnt_property_units
+  ├── 24. rnt_property_value (deduplicated by property_id, trunc(value_date), value_method)
+  ├── 25. rnt_loans
+  ├── 26. rnt_lead_actions
+  ├── 27. rnt_pt_rules (deduplicated by business_id, payment_type_id, transaction_type)
+  ├── 28. rnt_payments (filtered <= :date_cutoff)
+  ├── 29. rnt_property_photos
+  ├── 30. rnt_property_expenses
+  └── 31. rnt_tenancy_agreement
 
-TIER 4: Leases, Photos & Expenses
-  ├── 24. rnt_property_photos
-  ├── 25. rnt_property_expenses
-  └── 26. rnt_tenancy_agreement
+TIER 4: Line Items, Actions, Receivables & Payables
+  ├── 32. rnt_expense_items
+  ├── 33. rnt_agreement_actions
+  ├── 34. rnt_accounts_receivable (filtered <= :date_cutoff; nullable agreement_id)
+  └── 35. rnt_accounts_payable (filtered <= :date_cutoff)
 
-TIER 5: Invoices, Allocations, Line Items & General Ledger
-  ├── 27. rnt_expense_items
-  ├── 28. rnt_agreement_actions
-  ├── 29. rnt_accounts_receivable (filtered <= :date_cutoff; nullable agreement_id)
-  ├── 30. rnt_accounts_payable (filtered <= :date_cutoff)
-  ├── 31. rnt_payment_allocations (filtered <= :date_cutoff)
-  └── 32. rnt_ledger_entries (filtered <= :date_cutoff; distinct debit/credit accounts)
+TIER 5: Invoices, Allocations & General Ledger
+  ├── 36. rnt_payment_allocations (filtered <= :date_cutoff)
+  └── 37. rnt_ledger_entries (filtered <= :date_cutoff; distinct debit/credit accounts)
 ```
 
 ### 4.1 Step-by-Step Execution Phases

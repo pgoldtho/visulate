@@ -22,21 +22,23 @@ scope:
 Implement the deterministic target PostgreSQL 16+ DDL migrations, PostGIS spatial extensions, relational constraints, foreign keys, CHECK constraints, automated `updated_at` triggers, and JSON seed data mappings for the Property Management bounded context. This establishes the structural foundation in `packages/database/` with zero legacy dependencies on county public records (`PR_*`) or MLS feeds (`MLS_*`).
 
 Following the comprehensive parity review against the Oracle 19c (`pdb22.RNTMGR2`) baseline schema (57 `RNT_*` tables), this work package consolidates:
-- **32 Active Operational Tables** (20 baseline operational tables + 12 parity operational additions).
+- **37 Active Operational and Navigation Tables** (32 core operational tables + 5 role-based navigation menu tables: `rnt_menu_tabs`, `rnt_menu_roles`, `rnt_menus`, `rnt_menu_pages`, `rnt_menu_links`).
 - **5 Tables Replaced by Modern PostgreSQL Idioms / Enums / Dynamic Views** (Category B).
 - **2 Seed Data Mappings** externalized as deterministic JSON fixtures (Category C).
-- **18 Retired Legacy Subsystems** explicitly pruned from scope (Category D).
+- **13 Retired Legacy Subsystems** explicitly pruned from scope (Category D: 1 legacy CMS county page cache, 6 public geographic portal, 2 legacy auth/error, 4 obsolete/discontinued).
 
 ### Key Target Files to Create / Maintain:
-1. `packages/database/migrations/001_initial_schema.sql`: Full DDL script creating extensions, trigger functions, sequences, and all target operational tables with primary/foreign keys, security flags (`requires_password_reset`), ledger debit/credit distinction checks, non-negative amount checks (`amount >= 0` on receivables and payables), and indexes.
-2. `packages/database/migrations/002_views.sql`: ANSI SQL views replacing legacy Oracle `(+)` outer joins and dynamic ledger balance views (`v_active_tenancy_agreements`, `v_ar_aging`, `v_account_period_balances`, `v_ledger_transactions`, `v_properties_summary`).
+1. `packages/database/migrations/001_initial_schema.sql`: Full DDL script creating extensions, trigger functions, sequences, and all 37 target operational and navigation tables with primary/foreign keys, security flags (`requires_password_reset`), ledger debit/credit distinction checks, non-negative amount checks (`amount >= 0` on receivables and payables), and indexes.
+2. `packages/database/migrations/002_views.sql`: ANSI SQL views replacing legacy Oracle `(+)` outer joins and dynamic ledger balance views (`v_active_tenancy_agreements`, `v_ar_aging`, `v_account_period_balances`, `v_ledger_transactions`, `v_properties_summary`, `v_business_units_hierarchy`).
 3. `packages/database/migrations/003_ar_ap_amount_check.sql`: Migration script adjusting check constraints on `rnt_accounts_receivable` and `rnt_accounts_payable` to `CHECK (amount >= 0)` for existing deployments.
 4. `packages/database/seeds/default_accounts.json`: Standard chart of accounts seed definitions (39 core accounts).
 5. `packages/database/seeds/default_pt_rules.json`: Default debit/credit accounting transaction routing rules across payment types.
 6. `packages/database/seeds/payment_types.json`: Standard catalog of transaction classifications with depreciation metadata.
-7. `packages/database/src/migrate.ts`: Deterministic Node.js / TypeScript migration runner script.
-8. `packages/database/src/seed.ts`: Seed runner populating default accounting rules and business unit initial charts.
-9. `packages/database/tests/schema_validation.test.ts`: Automated test suite validating table structures, constraint rules, seed loads, and PostGIS spatial indexing.
+7. `packages/database/seeds/user_roles.json`: Canonical 10 user roles with permission descriptions.
+8. `packages/database/seeds/navigation_menus.json`: Base navigation menu hierarchy, tabs, subtabs, routes, and role mappings.
+9. `packages/database/src/migrate.ts`: Deterministic Node.js / TypeScript migration runner script.
+10. `packages/database/src/seed.ts`: Seed runner populating default accounting rules, business unit initial charts, user roles, and navigation menus.
+11. `packages/database/tests/schema_validation.test.ts`: Automated test suite validating table structures, constraint rules, seed loads, and PostGIS spatial indexing.
 
 ---
 
@@ -46,10 +48,10 @@ Following the comprehensive parity review against the Oracle 19c (`pdb22.RNTMGR2
 
 | Category | Disposition | Count | Table Names |
 | :--- | :--- | :---: | :--- |
-| **Active Operational** | Migrated to Target PostgreSQL DDL | **32** | `rnt_business_units`, `rnt_people`, `rnt_users`, `rnt_user_roles`, `rnt_user_assignments`, `rnt_people_bu`, `rnt_properties`, `rnt_property_units`, `rnt_property_value`, `rnt_property_photos`, `rnt_property_expenses`, `rnt_expense_items`, `rnt_tenant`, `rnt_tenancy_agreement`, `rnt_agreement_actions`, `rnt_leads`, `rnt_lead_actions`, `rnt_section8_offices`, `rnt_section8_offices_bu`, `rnt_doc_templates`, `rnt_accounts`, `rnt_account_periods`, `rnt_payment_types`, `rnt_pt_rules`, `rnt_accounts_receivable`, `rnt_payments`, `rnt_payment_allocations`, `rnt_accounts_payable`, `rnt_ledger_entries`, `rnt_loans`, `rnt_suppliers_all`, `rnt_bu_suppliers` *(Note: `rnt_loans` and `rnt_expense_items` included)* |
+| **Active Operational & Navigation** | Migrated to Target PostgreSQL DDL | **37** | `rnt_business_units`, `rnt_people`, `rnt_users`, `rnt_user_roles`, `rnt_user_assignments`, `rnt_people_bu`, `rnt_properties`, `rnt_property_units`, `rnt_property_value`, `rnt_property_photos`, `rnt_property_expenses`, `rnt_expense_items`, `rnt_tenant`, `rnt_tenancy_agreement`, `rnt_agreement_actions`, `rnt_leads`, `rnt_lead_actions`, `rnt_section8_offices`, `rnt_section8_offices_bu`, `rnt_doc_templates`, `rnt_accounts`, `rnt_account_periods`, `rnt_payment_types`, `rnt_pt_rules`, `rnt_accounts_receivable`, `rnt_payments`, `rnt_payment_allocations`, `rnt_accounts_payable`, `rnt_ledger_entries`, `rnt_loans`, `rnt_suppliers_all`, `rnt_bu_suppliers`, `rnt_menu_tabs`, `rnt_menu_roles`, `rnt_menus`, `rnt_menu_pages`, `rnt_menu_links` |
 | **Category B** | Replaced by Enums, Constraints & Dynamic Views | **5** | `RNT_ACCOUNT_TYPES`, `RNT_LOOKUP_TYPES`, `RNT_LOOKUP_VALUES`, `RNT_SUPPLIER_TYPES`, `RNT_ACCOUNT_BALANCES` |
 | **Category C** | Seed Data Externalized to JSON | **2** | `RNT_DEFAULT_ACCOUNTS`, `RNT_DEFAULT_PT_RULES` |
-| **Category D** | Retired Legacy Subsystems | **18** | Dynamic CMS Navigation (6), Public Geographic Portal (6), Legacy Auth/Error (2), Obsolete/Discontinued (4) |
+| **Category D** | Retired Legacy Subsystems | **13** | Legacy Auxiliary CMS Pages (1), Public Geographic Portal (6), Legacy Auth/Error (2), Obsolete/Discontinued (4) |
 | **Total** | | **57** | **100% Accounted For** |
 
 ---
@@ -71,11 +73,11 @@ Following the comprehensive parity review against the Oracle 19c (`pdb22.RNTMGR2
 
 ---
 
-### 2.3 Category D Dispositions: Retired Legacy Subsystems (18 Tables)
+### 2.3 Category D Dispositions: Retired Legacy Subsystems (13 Tables)
 
-1. **Dynamic CMS Menu & Page Subsystem (6 tables)**:
-   - Tables: `RNT_MENUS`, `RNT_MENU_LINKS`, `RNT_MENU_PAGES`, `RNT_MENU_ROLES`, `RNT_MENU_TABS`, `RNT_MLS_COUNTY_PAGES`.
-   - *Rationale*: Legacy procedural CMS rendering engine (circa 2007-2009) where HTML pages and tabs were stored in CLOBs. Modernized into Vue 3 / Nuxt 3 single-page application navigation with static file layouts, Pinia auth store, and route guards.
+1. **Legacy Auxiliary CMS Pages (1 table)**:
+   - Tables: `RNT_MLS_COUNTY_PAGES`.
+   - *Rationale*: Experimental county scraping cache table absent from production `pdb21`. Dynamic navigation menu tables (`RNT_MENUS`, `RNT_MENU_LINKS`, `RNT_MENU_PAGES`, `RNT_MENU_ROLES`, `RNT_MENU_TABS`) are migrated into active operational schema to govern role-based navigation and screen routing.
 2. **Public Geographic Portal Subsystem (6 tables)**:
    - Tables: `RNT_CITIES`, `RNT_ZIPCODES`, `RNT_CITY_ZIPCODES`, `RNT_REGIONS`, `RNT_COUNTY_DESCRIPTIONS`, `RNT_CITY_MEDIA`.
    - *Rationale*: Legacy static geographic tables (41k+ ZIP codes and 33k+ cities) duplicated public boundary data. Decoupled from core rental management; address validation and geocoding are offloaded to PostGIS and standard modern external services (USPS / Census API / Nominatim).
@@ -310,7 +312,7 @@ COMMENT ON TABLE rnt_lead_actions IS 'Interaction history and CRM activity log f
 ---
 
 ### 3.3 Core Table Baseline Specifications (Summary)
-- **`rnt_business_units`**: `business_id BIGINT PRIMARY KEY`, `business_name VARCHAR(128) NOT NULL`, `tax_id VARCHAR(32)`, `address1 VARCHAR(128)`, `city VARCHAR(64)`, `state VARCHAR(2)`, `zipcode VARCHAR(10)`.
+- **`rnt_business_units`**: `business_id BIGINT PRIMARY KEY`, `parent_business_id BIGINT REFERENCES rnt_business_units(business_id) ON DELETE SET NULL`, `business_name VARCHAR(128) NOT NULL`, `tax_id VARCHAR(32)`, `address1 VARCHAR(128)`, `city VARCHAR(64)`, `state VARCHAR(2)`, `zipcode VARCHAR(10)`. Supported by index `idx_rnt_business_units_parent` and recursive hierarchy view `v_business_units_hierarchy` for user context scoping.
 - **`rnt_users`**: `user_id BIGINT PRIMARY KEY`, `username VARCHAR(64) UNIQUE`, `password_hash VARCHAR(256)`, `email VARCHAR(256) UNIQUE`, `is_active BOOLEAN`, `requires_password_reset BOOLEAN NOT NULL DEFAULT FALSE`.
 - **`rnt_properties`**: `property_id BIGINT PRIMARY KEY`, `business_id BIGINT NOT NULL REFERENCES rnt_business_units`, `name VARCHAR(64)`, `address1 VARCHAR(60) NOT NULL`, `city VARCHAR(60) NOT NULL`, `state VARCHAR(2) NOT NULL`, `zipcode VARCHAR(10) NOT NULL`, `units INTEGER NOT NULL DEFAULT 1 CHECK (units >= 1)`, `geom geometry(Point, 4326)`, `prop_id BIGINT`.
 - **`rnt_property_units`**: `unit_id BIGINT PRIMARY KEY`, `property_id BIGINT NOT NULL REFERENCES rnt_properties ON DELETE CASCADE`, `unit_name VARCHAR(32) NOT NULL`, `beds NUMERIC(3, 1)`, `baths NUMERIC(3, 1)`, `status VARCHAR(16) NOT NULL DEFAULT 'VACANT' CHECK (status IN ('VACANT', 'OCCUPIED', 'RENOVATION', 'INACTIVE'))`.
@@ -383,13 +385,13 @@ JOIN period_sums ps ON a.account_id = ps.account_id AND a.business_id = ps.busin
 ## 4. Acceptance Criteria & Automated Verification Commands
 
 1. [x] **Extension Verification**: `uuid-ossp`, `postgis`, and `pgcrypto` installed and active in target PostgreSQL.
-2. [x] **Operational Table Coverage**: All 32 active operational tables created with identity sequences, primary keys, foreign keys, and indexes.
+2. [x] **Operational Table Coverage**: All 37 active operational and navigation tables created with identity sequences, primary keys, foreign keys, and indexes.
 3. [x] **Audit Trigger Operation**: `trg_*_updated_at` triggers verified to update `updated_at` automatically on modification.
 4. [x] **Security Constraints**: `requires_password_reset` present on `rnt_users`; distinct debit/credit constraint enforced on `rnt_ledger_entries`.
 5. [x] **Zero-Amount Charge Support**: `CHECK (amount >= 0)` on `rnt_accounts_receivable` and `rnt_accounts_payable` accommodates legitimate zero-dollar charges without violation.
 6. [x] **Seed Data Integrity**: Seed runner successfully parses `default_accounts.json` and `default_pt_rules.json` and initializes default business unit charts.
 7. [x] **Decoupling Parity**: Schema inspection confirms 0 foreign keys pointing to legacy `PR_*` or `MLS_*` tables.
-8. [ ] **Verification Command**:
+8. [x] **Verification Command**:
    ```bash
    npm --prefix packages/database install
    npm --prefix packages/database run test:schema

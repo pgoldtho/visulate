@@ -397,7 +397,7 @@ npm --prefix packages/web install
 ## 5. Schema Deployment & Data Migration
 
 Executing a clean migration requires following an exact ordered sequence:
-1. Apply PostgreSQL schema migrations (DDL: extensions, 32 tables, views, constraints, performance indexes).
+1. Apply PostgreSQL schema migrations (DDL: extensions, 37 operational and navigation tables, views, constraints, performance indexes).
 2. (Optional) Load seed / reference data.
 3. Run offline ETL dry-run validation.
 4. Execute live native Python streaming ETL.
@@ -417,8 +417,8 @@ PGUSER=postgres npm --prefix packages/database run migrate
 ```
 
 The migration runner applies migrations in sequential order:
-- `001_initial_schema.sql`: Installs extensions (`postgis`, `uuid-ossp`, `pgcrypto`), creates trigger function `set_updated_at()`, and declares all 32 operational tables with PostGIS geometry Point columns, GiST spatial indexes, and audit triggers.
-- `002_views.sql`: Creates 5 ANSI SQL operational views (`v_active_tenancy_agreements`, `v_ar_aging`, `v_account_period_balances`, `v_ledger_transactions`, `v_properties_summary`).
+- `001_initial_schema.sql`: Installs extensions (`postgis`, `uuid-ossp`, `pgcrypto`), creates trigger function `set_updated_at()`, and declares all 37 operational and navigation tables with PostGIS geometry Point columns, GiST spatial indexes, and audit triggers.
+- `002_views.sql`: Creates 6 ANSI SQL operational views (`v_active_tenancy_agreements`, `v_ar_aging`, `v_account_period_balances`, `v_ledger_transactions`, `v_properties_summary`, `v_business_units_hierarchy`).
 - `003_ar_ap_amount_check.sql`: Configures non-negative check constraints (`CHECK (amount >= 0)`) on `rnt_accounts_receivable` and `rnt_accounts_payable` to accommodate legitimate zero-amount subsidized entries (e.g. 100% subsidized Section 8 tenant portions, promotional concessions, and fee waivers).
 - `004_accounting_optimizations.sql`: Adds covering performance indexes for high-throughput FIFO payment allocation (`idx_rnt_ar_tenant_status_due`), monthly rent roll duplicate prevention (`idx_rnt_ar_agreement_due`), ledger entry source reconciliation (`idx_rnt_ledger_ar_id`, `idx_rnt_ledger_ap_id`, `idx_rnt_ledger_pay_alloc_id`), and accounting period status verification (`idx_rnt_account_periods_check`).
 
@@ -435,7 +435,7 @@ psql -h "${PG_HOST:-localhost}" -p "${PG_PORT:-5432}" -U "${PG_USER:-postgres}" 
 ```bash
 psql -h localhost -p 5432 -U postgres -d property_mgmt -c "\dt"
 ```
-You should see all 32 operational tables listed (`rnt_user_roles`, `rnt_people`, `rnt_business_units`, `rnt_properties`, `rnt_property_units`, `rnt_tenancy_agreement`, `rnt_accounts`, `rnt_accounts_receivable`, `rnt_payments`, `rnt_ledger_entries`, etc.).
+You should see all 37 operational and navigation tables listed (`rnt_user_roles`, `rnt_menu_tabs`, `rnt_menu_roles`, `rnt_menus`, `rnt_menu_pages`, `rnt_menu_links`, `rnt_people`, `rnt_business_units`, `rnt_properties`, `rnt_property_units`, `rnt_tenancy_agreement`, `rnt_accounts`, `rnt_accounts_receivable`, `rnt_payments`, `rnt_ledger_entries`, etc.).
 
 ---
 
@@ -719,7 +719,7 @@ Expected response:
 To confirm the environment is healthy end-to-end, execute the following automated verification suites:
 
 ### Suite 1: Automated Schema Validation Suite
-Validates that all extensions, trigger functions, 32 operational tables, PostGIS spatial geometries, ANSI views, and security constraints are correctly defined:
+Validates that all extensions, trigger functions, 37 operational and navigation tables, PostGIS spatial geometries, ANSI views, and security constraints are correctly defined:
 
 ```bash
 npm --prefix packages/database run test
@@ -752,22 +752,26 @@ Test Results: 51 passed, 0 failed
 ---
 
 ### Suite 2: Automated ETL Pipeline Unit Test Suite
-Validates topological dependency ordering, column mappings against `ALL_TAB_COLS`, date cutoff bindings, composite key deduplication, pre-load truncation generation, and zero-amount handling:
+Validates topological dependency ordering, column mappings against `ALL_TAB_COLS`, date cutoff bindings, composite key deduplication, pre-load truncation generation, PostGIS spatial coordinate extraction, sequence counter synchronization, and zero-amount handling across all 37 operational and navigation tables:
 
 ```bash
-# Run pytest across the 41 migration pipeline tests
+# Run unittest discovery or pytest across all 45 migration pipeline tests
+python3 -m unittest discover -s tools/migration -p "test_*.py" -v
+# or
 pytest tools/migration/test_etl_pipeline.py -v
 ```
 
 Expected output:
 ```text
-tools/migration/test_etl_pipeline.py::TestETLPipeline::test_table_count PASSED
-tools/migration/test_etl_pipeline.py::TestETLPipeline::test_tier_progression PASSED
-tools/migration/test_etl_pipeline.py::TestETLPipeline::test_rnt_properties_spatial_query PASSED
-tools/migration/test_etl_pipeline.py::TestETLPipeline::test_date_cutoff_applied_to_financial_tables PASSED
-tools/migration/test_etl_pipeline.py::TestETLPipeline::test_idempotent_truncation_reverse_order PASSED
+tools/migration/test_etl_pipeline.py::TestMigrationPipeline::test_total_operational_tables_count PASSED
+tools/migration/test_etl_pipeline.py::TestMigrationPipeline::test_topological_tier_progression PASSED
+tools/migration/test_etl_pipeline.py::TestMigrationPipeline::test_rnt_properties_query_columns PASSED
+tools/migration/test_etl_pipeline.py::TestMigrationPipeline::test_rnt_business_units_query_columns PASSED
+tools/migration/test_etl_pipeline.py::TestMigrationPipeline::test_rnt_menu_tables_definitions PASSED
+tools/migration/test_etl_pipeline.py::TestMigrationPipeline::test_truncate_target_tables_sql_generation PASSED
+tools/migration/test_etl_pipeline.py::TestMigrationPipeline::test_synchronize_sequences PASSED
 ...
-============================= 41 passed in 0.42s =============================
+============================== 45 passed in 0.23s ==============================
 ```
 
 ---
@@ -1156,3 +1160,7 @@ ANALYZE;
 | **2026-11-29** | `packages/web/package.json`<br>`packages/web/nuxt.config.ts`<br>`packages/web/components/*`<br>`packages/web/pages/*`<br>`packages/web/stores/*`<br>`packages/web/server/api/*`<br>`packages/web/tests/*` | Implemented WP-06 Responsive Nuxt 3 / Vue 3 / shadcn-vue UI & Management Dashboard. Replaced all 179 legacy Smarty templates and dynamic Oracle CMS menus with modular Vue 3 `<script setup>` components, Tailwind styling, Pinia multi-portfolio stores (`stores/properties.ts`, `stores/copilot.ts`), responsive dashboard shell (`layouts/default.vue`), Property Directory and unit matrix with PostGIS GIS preview (`pages/properties/*`), Billing & Rent Roll hub (`pages/billing/*`), General Ledger Trial Balance with zero-variance debit/credit parity indicator banner (`pages/accounting/trial-balance.vue`), and AI Intelligence Hub (`pages/ai-assistant.vue`) with natural language Copilot dialog and multimodal vendor bill OCR intake dropzone. Added Vitest unit test suites covering components, stores, and double-entry arithmetic. |
 | **2026-11-29** | `packages/server/package.json`<br>`packages/server/src/types/ai.types.ts`<br>`packages/server/src/ai/document_intake.service.ts`<br>`packages/server/src/ai/payment_matcher.service.ts`<br>`packages/server/src/ai/transaction_copilot.service.ts`<br>`packages/server/src/ai/yardi_ingestion.service.ts`<br>`packages/server/src/api/routes/ai.router.ts`<br>`packages/server/tests/ai_copilot.test.ts` | Implemented WP-05 Document OCR, Smart Payment Allocation & Natural Language Copilot. Created DocumentIntakeService for multimodal bill/invoice OCR extraction, JSON schema validation, arithmetic balance checking, and fuzzy matching to draft AP bills; PaymentMatcherService for bank feed/Zelle memo parsing and FIFO allocation recommendations; TransactionCopilotService for natural language prompt resolution ("Daryl Terrace paid their rent on the 23rd" -> interactive confirmation card -> database commit); and YardiIngestionService for 2026-2027 interim backfill and deterministic reconciliation reporting. Added 20 automated tests in ai_copilot.test.ts and integrated with unified test runner. |
 | **2026-11-29** | `packages/database/migrations/004_accounting_optimizations.sql`<br>`packages/database/tests/schema_validation.test.ts`<br>`packages/server/src/domains/accounting/accounting.service.ts`<br>`packages/server/src/domains/billing/billing.service.ts`<br>`packages/server/src/domains/payments/payment.service.ts`<br>`packages/server/src/domains/payables/payable.service.ts`<br>`packages/server/src/api/routes/accounting.router.ts`<br>`packages/server/src/app.ts`<br>`packages/server/src/index.ts`<br>`packages/server/tests/accounting_engine.test.ts`<br>`packages/server/tests/run_tests.ts` | Implemented WP-04 General Ledger, Billing & Double-Entry Accounting Service. Deconstructed legacy PL/SQL packages `RNT_LEDGER_PKG` (1,187 LOC), `RNT_ACCOUNTS_RECEIVABLE_PKG` (1,070 LOC), and `RNT_PAYMENTS_PKG` (420 LOC) into TypeScript services. Implemented atomic double-entry journal postings with debit != credit account validation, closed-period lockouts, trial balance zero-variance calculation, monthly rent roll generator with duplicate-prevention idempotency, zero-dollar subsidized Section 8 charge support, FIFO payment allocation engine with row-locking (`FOR UPDATE`), Accounts Payable bill recording (APS) and disbursement tracking (APP), property P&L calculations, Express REST router endpoints (`/api/v1/ledger`, `/api/v1/billing`, `/api/v1/payments`, `/api/v1/payables`), migration 004 covering performance indexes, and comprehensive test suite integrated with `run_tests.ts` supporting `--grep "Accounting|Billing|Payment"`. |
+| **2026-11-30** | `docs/projects/property-management/01-requirements-sow.md`<br>`docs/projects/property-management/02-designs/01-core-schema-tdd.md`<br>`docs/projects/property-management/02-designs/02-application-services-tdd.md`<br>`packages/database/migrations/001_initial_schema.sql`<br>`packages/database/migrations/002_views.sql`<br>`tools/migration/etl_pipeline.py`<br>`tools/migration/test_etl_pipeline.py` | Restored business unit self-referencing organizational hierarchy (`parent_business_id`) and documented user context model dependency (VIS-MIG-009). Preserved `parent_business_id` in `rnt_business_units` with foreign key and index `idx_rnt_business_units_parent`. Added recursive CTE view `v_business_units_hierarchy` replacing legacy `CONNECT BY PRIOR business_id = parent_business_id` (`RNT_BUSINESS_UNITS_V`). Updated ETL pipeline to map Oracle legacy `0` / `-1` parent IDs to `NULL`, preserving root portfolio vs child operating entity relationships. Documented parent-to-child privilege cascading in application services and requirements. |
+| **2026-12-01** | `packages/database/migrations/*`<br>`packages/database/seeds/*`<br>`packages/database/src/*`<br>`packages/database/tests/schema_validation.test.ts` | Completed Phase 3 implementation for Work Package `wp-01-schema` (Target PostgreSQL Schema & Migration Scripts). Verified all 37 active operational and navigation tables (including multi-tenant RBAC, Section 8, valuation log, and 5 dynamic navigation menu tables: `rnt_menu_tabs`, `rnt_menu_roles`, `rnt_menus`, `rnt_menu_pages`, `rnt_menu_links`), PostGIS `geometry(Point, 4326)` spatial indexes, automatic `updated_at` triggers, 6 ANSI SQL views (including dynamic balances `v_account_period_balances` and recursive hierarchy `v_business_units_hierarchy`), zero-amount charge checks (`amount >= 0`), covering performance indexes (`004_accounting_optimizations.sql`), JSON seed fixtures (`default_accounts.json`, `default_pt_rules.json`, `payment_types.json`, `user_roles.json`, `navigation_menus.json`), and migration/seed runners with dry-run support. Passed schema validation tests. |
+| **2026-12-01** | `tools/migration/etl_pipeline.py`<br>`tools/migration/test_etl_pipeline.py`<br>`tools/migration/config.py`<br>`tools/migration/reset-sequences.sql`<br>`tools/migration/run-dryrun.sh` | Completed Phase 3 implementation for Work Package `wp-02-data-migration` (Oracle to PostgreSQL Data Extraction & Loading Pipeline). Executed and verified self-contained, pure thin-mode Python streaming ETL pipeline (`python-oracledb` pure thin mode + `psycopg3` direct memory COPY) across all 37 operational and navigation tables in 5 non-decreasing topological tiers. Verified dynamic sequence synchronization (`tools/migration/reset-sequences.sql`), parameterized date cutoff filtering (`<= 2025-12-31 23:59:59`) with Oracle bind variables (`:date_cutoff`), deterministic PostGIS spatial extraction via `SDO_UTIL.TO_WKTGEOMETRY`, loan negative balance clamping (`GREATEST(NVL(PRINCIPAL_BALANCE, 0.00), 0.00)`), zero-dollar AR/AP charge handling, automated pre-load truncation (`TRUNCATE ... RESTART IDENTITY CASCADE`) for clean re-runnability, multi-environment runner (`run-dryrun.sh`) supporting testbed (`pdb22`) and production (`pdb21`), and passed all 45 automated unit and pipeline validation tests. |
+| **2026-12-01** | `packages/server/src/domains/navigation/*`<br>`packages/server/src/api/routes/navigation.router.ts`<br>`packages/server/src/domains/contacts/*`<br>`packages/server/src/app.ts`<br>`packages/server/tests/*`<br>`packages/web/stores/navigation.ts`<br>`packages/web/layouts/default.vue` | Implemented application code updates to reflect the updated data model: Added `NavigationService` and Express REST router (`/api/v1/navigation/roles`, `/api/v1/navigation/tabs`, `/api/v1/navigation/tree`, `/api/v1/navigation/menus/:tabName`, `/api/v1/navigation/pages/:tabName/:menuName/:pageName`) querying `rnt_menu_tabs`, `rnt_menu_roles`, `rnt_menus`, `rnt_menu_pages`, `rnt_menu_links`, and `rnt_user_roles`. Updated `ContactService` and contact router with hierarchical business unit support (`parentBusinessId`, `createBusinessUnit`, `getBusinessUnitsHierarchy` querying `v_business_units_hierarchy`, `getAccessibleBusinessUnitIds`). Added Pinia reactive navigation store (`packages/web/stores/navigation.ts`) and integrated role persona switcher (OWNER, MANAGER, BOOKKEEPING, BUYER, ADMIN) into the web application header shell (`packages/web/layouts/default.vue`). Updated integration tests with full test coverage. |

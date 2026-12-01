@@ -205,3 +205,43 @@ LEFT JOIN rnt_property_units pu ON p.property_id = pu.property_id
 GROUP BY p.property_id, p.business_id, bu.business_name, p.name, p.address1, p.city, p.state, p.zipcode, p.status, p.units, p.geom;
 
 COMMENT ON VIEW v_properties_summary IS 'Portfolio rollup of properties with unit counts, occupancy rates, and spatial geometry.';
+
+-- -----------------------------------------------------------------------------
+-- 6. v_business_units_hierarchy
+-- Recursive tree view resolving parent portfolios and child operating units
+-- for hierarchical user context scoping and 2-level navigation pickers.
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE VIEW v_business_units_hierarchy AS
+WITH RECURSIVE bu_tree AS (
+    -- Root portfolios (Level 1: master portfolios / holding entities)
+    SELECT 
+        bu.business_id,
+        bu.parent_business_id,
+        bu.business_name,
+        1 AS level_business,
+        ARRAY[bu.business_id] AS hierarchy_path,
+        bu.business_id AS root_portfolio_id,
+        bu.business_name AS root_portfolio_name,
+        bu.active_yn
+    FROM rnt_business_units bu
+    WHERE bu.parent_business_id IS NULL
+
+    UNION ALL
+
+    -- Child operational units (Level 2+: individual operating LLCs / property clusters)
+    SELECT 
+        child.business_id,
+        child.parent_business_id,
+        child.business_name,
+        parent.level_business + 1,
+        parent.hierarchy_path || child.business_id,
+        parent.root_portfolio_id,
+        parent.root_portfolio_name,
+        child.active_yn
+    FROM rnt_business_units child
+    JOIN bu_tree parent ON child.parent_business_id = parent.business_id
+    WHERE NOT (child.business_id = ANY(parent.hierarchy_path))
+)
+SELECT * FROM bu_tree;
+
+COMMENT ON VIEW v_business_units_hierarchy IS 'Hierarchical business units tree for user context scoping and multi-tenant portfolio inheritance.';
