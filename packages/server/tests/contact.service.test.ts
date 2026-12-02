@@ -63,7 +63,8 @@ describe('ContactService & Tenant Directory Tests', () => {
     assert.ok(Array.isArray(units));
     assert.strictEqual(units.length, 2);
     assert.strictEqual(units[0].businessName, 'Brevard Property Management LLC');
-    assert.strictEqual(units[0].city, 'Melbourne');
+    assert.strictEqual(units[0].parentBusinessId, null);
+    assert.strictEqual(units[1].parentBusinessId, '1');
   });
 
   it('5. Retrieves business unit by ID', async () => {

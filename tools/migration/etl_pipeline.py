@@ -474,16 +474,16 @@ def build_table_definitions(cfg: MigrationConfig) -> List[Dict[str, Any]]:
             "dedup_columns": ["tab_name", "menu_name", "page_name", "sub_page"],
             "query": f"""
                 SELECT 
-                    TAB_NAME,
-                    MENU_NAME,
-                    PAGE_NAME,
-                    NVL(SUB_PAGE, '1') AS SUB_PAGE,
-                    PAGE_TITLE,
-                    NVL(DISPLAY_SEQ, 0) AS DISPLAY_SEQ,
-                    CASE WHEN HEADER_CONTENT IS NOT NULL THEN HEADER_CONTENT.getClobVal() ELSE NULL END AS HEADER_CONTENT,
-                    BODY_CONTENT
-                FROM {schema}.RNT_MENU_PAGES
-                ORDER BY TAB_NAME, MENU_NAME, DISPLAY_SEQ, PAGE_NAME, SUB_PAGE
+                    mp.TAB_NAME,
+                    mp.MENU_NAME,
+                    mp.PAGE_NAME,
+                    NVL(mp.SUB_PAGE, '1') AS SUB_PAGE,
+                    mp.PAGE_TITLE,
+                    NVL(mp.DISPLAY_SEQ, 0) AS DISPLAY_SEQ,
+                    CASE WHEN mp.HEADER_CONTENT IS NOT NULL THEN mp.HEADER_CONTENT.getClobVal() ELSE NULL END AS HEADER_CONTENT,
+                    mp.BODY_CONTENT
+                FROM {schema}.RNT_MENU_PAGES mp
+                ORDER BY mp.TAB_NAME, mp.MENU_NAME, mp.DISPLAY_SEQ, mp.PAGE_NAME, mp.SUB_PAGE
             """,
             "params": {},
         },
@@ -1071,6 +1071,8 @@ def ensure_target_constraints(conn: Any) -> None:
     Ensures existing target PostgreSQL tables accommodate legitimate zero-amount values
     (e.g., rnt_accounts_receivable and rnt_accounts_payable amount >= 0) if the database
     was initialized with the legacy strict > 0 check constraint.
+    Also ensures menu sequence ordering columns (display_seq in rnt_menu_tabs, rnt_menus,
+    rnt_menu_pages, rnt_menu_links) are NUMERIC to support fractional sequence values (e.g. 0.5).
     """
     logger.info("Verifying target check constraints accommodate zero amounts (amount >= 0)...")
     with conn.cursor() as cur:
@@ -1093,8 +1095,28 @@ def ensure_target_constraints(conn: Any) -> None:
                 END $$;
                 """
             )
+
+        # Ensure menu sequence ordering columns allow fractional values (NUMERIC)
+        logger.info("Verifying menu table display_seq columns allow fractional sequence values (NUMERIC)...")
+        for table in ["rnt_menu_tabs", "rnt_menus", "rnt_menu_pages", "rnt_menu_links"]:
+            cur.execute(
+                f"""
+                DO $$
+                BEGIN
+                    IF EXISTS (
+                        SELECT 1 FROM information_schema.columns
+                        WHERE table_schema = current_schema()
+                          AND table_name = '{table}'
+                          AND column_name = 'display_seq'
+                          AND data_type IN ('integer', 'smallint', 'bigint')
+                    ) THEN
+                        ALTER TABLE {table} ALTER COLUMN display_seq TYPE NUMERIC;
+                    END IF;
+                END $$;
+                """
+            )
     conn.commit()
-    logger.info("Target check constraints verified.")
+    logger.info("Target check constraints and column types verified.")
 
 
 def synchronize_sequences(conn: Any) -> None:
