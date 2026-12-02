@@ -27,15 +27,21 @@ function runSchemaValidationTests(): void {
   const migration002Path = path.join(migrationsDir, '002_views.sql');
   const migration003Path = path.join(migrationsDir, '003_ar_ap_amount_check.sql');
   const migration004Path = path.join(migrationsDir, '004_accounting_optimizations.sql');
+  const migration005Path = path.join(migrationsDir, '005_navigation_menus.sql');
+  const migration006Path = path.join(migrationsDir, '006_business_units_schema_cleanup.sql');
   assert(fs.existsSync(migration001Path), '001_initial_schema.sql exists');
   assert(fs.existsSync(migration002Path), '002_views.sql exists');
   assert(fs.existsSync(migration003Path), '003_ar_ap_amount_check.sql exists');
   assert(fs.existsSync(migration004Path), '004_accounting_optimizations.sql exists');
+  assert(fs.existsSync(migration005Path), '005_navigation_menus.sql exists');
+  assert(fs.existsSync(migration006Path), '006_business_units_schema_cleanup.sql exists');
 
   const sql001 = fs.readFileSync(migration001Path, 'utf-8');
   const sql002 = fs.readFileSync(migration002Path, 'utf-8');
   const sql003 = fs.readFileSync(migration003Path, 'utf-8');
   const sql004 = fs.readFileSync(migration004Path, 'utf-8');
+  const sql005 = fs.readFileSync(migration005Path, 'utf-8');
+  const sql006 = fs.readFileSync(migration006Path, 'utf-8');
 
   // Test 2: Check required extensions
   assert(sql001.includes('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"'), 'Extensions: uuid-ossp defined');
@@ -136,7 +142,25 @@ function runSchemaValidationTests(): void {
   assert(sql004.includes('idx_rnt_ar_agreement_due'), 'Migration 004: Rent roll idempotency index idx_rnt_ar_agreement_due defined');
   assert(sql004.includes('idx_rnt_ledger_ar_id'), 'Migration 004: Ledger AR reconciliation index defined');
 
-  // Test 11: Verify JSON fixtures parse properly
+  // Test 11: Navigation and dynamic menus in migration 005
+  assert(sql005.includes('CREATE TABLE IF NOT EXISTS rnt_menu_tabs'), 'Migration 005: rnt_menu_tabs defined');
+  assert(sql005.includes('CREATE TABLE IF NOT EXISTS rnt_menu_roles'), 'Migration 005: rnt_menu_roles defined');
+  assert(sql005.includes('CREATE TABLE IF NOT EXISTS rnt_menus'), 'Migration 005: rnt_menus defined');
+  assert(sql005.includes('CREATE TABLE IF NOT EXISTS rnt_menu_pages'), 'Migration 005: rnt_menu_pages defined');
+  assert(sql005.includes('CREATE TABLE IF NOT EXISTS rnt_menu_links'), 'Migration 005: rnt_menu_links defined');
+  assert(sql005.includes('ALTER TABLE rnt_menu_tabs ALTER COLUMN display_seq TYPE NUMERIC'), 'Migration 005: rnt_menu_tabs.display_seq NUMERIC migration ensured');
+  assert(sql001.includes('display_seq NUMERIC DEFAULT 0'), 'Schema 001: menu display_seq declared as NUMERIC');
+
+  // Test 12: Business units schema cleanup and portfolio hierarchy in migration 006
+  assert(sql006.includes('parent_business_id BIGINT REFERENCES rnt_business_units(business_id)'), 'Migration 006: parent_business_id FK column ensured');
+  assert(sql006.includes('idx_rnt_business_units_parent'), 'Migration 006: idx_rnt_business_units_parent index defined');
+  assert(sql006.includes('DROP COLUMN IF EXISTS tax_id'), 'Migration 006: redundant tax_id dropped');
+  assert(sql006.includes('DROP COLUMN IF EXISTS contact_name'), 'Migration 006: redundant contact_name dropped');
+  assert(sql006.includes('DROP COLUMN IF EXISTS address1'), 'Migration 006: redundant address1 dropped');
+  assert(sql006.includes('CREATE OR REPLACE VIEW v_business_units_hierarchy'), 'Migration 006: v_business_units_hierarchy refreshed');
+  assert(sql006.includes('UPDATE rnt_business_units child'), 'Migration 006: hierarchy parent_business_id backfill defined');
+
+  // Test 13: Verify JSON fixtures parse properly
   const accountsFixture = path.join(seedsDir, 'default_accounts.json');
   const rulesFixture = path.join(seedsDir, 'default_pt_rules.json');
   const paymentTypesFixture = path.join(seedsDir, 'payment_types.json');
@@ -160,6 +184,18 @@ function runSchemaValidationTests(): void {
   assert(Array.isArray(paymentTypesData) && paymentTypesData.length > 10, `Fixture: payment_types has ${paymentTypesData.length} types (>10)`);
   assert(Array.isArray(userRolesData) && userRolesData.length === 10, `Fixture: user_roles has ${userRolesData.length} canonical roles (==10)`);
   assert(Array.isArray(navMenusData) && navMenusData.length >= 25, `Fixture: navigation_menus has ${navMenusData.length} menu items (>=25)`);
+
+  // Test 14: Verify seed script idempotency and sequence synchronization
+  const seedScriptPath = path.resolve(__dirname, '../src/seed.ts');
+  assert(fs.existsSync(seedScriptPath), 'seed.ts exists');
+  const seedCode = fs.readFileSync(seedScriptPath, 'utf-8');
+  assert(seedCode.includes('ON CONFLICT (role_id) DO UPDATE'), 'Seed Script: rnt_user_roles uses ON CONFLICT (role_id) DO UPDATE for primary key idempotency');
+  assert(seedCode.includes('pg_get_serial_sequence'), 'Seed Script: synchronizes identity and serial sequences');
+  assert(seedCode.includes('Brevard Property Management LLC') && seedCode.includes('Space Coast Rentals Inc'), 'Seed Script: seeds baseline portfolio hierarchy');
+  assert(seedCode.includes('UPDATE rnt_business_units child'), 'Seed Script: backfills missing parent links on existing business units');
+
+
+
 
   console.log('\n====================================================');
   console.log(`Summary: ${passCount} PASSED, ${failCount} FAILED`);

@@ -137,6 +137,8 @@ class TestMigrationPipeline(unittest.TestCase):
         self.assertIn("header_content", pages_def["columns"])
         self.assertIn("body_content", pages_def["columns"])
         self.assertIn("getClobVal()", pages_def["query"])
+        self.assertIn("mp.HEADER_CONTENT.getClobVal()", pages_def["query"])
+        self.assertIn(".RNT_MENU_PAGES mp", pages_def["query"])
 
         links_def = targets["rnt_menu_links"]
         self.assertEqual(links_def["tier"], 3)
@@ -423,17 +425,21 @@ class TestMigrationPipeline(unittest.TestCase):
         self.assertEqual(mock_cur.execute.call_count, 1)  # Only the information_schema query
 
     def test_ensure_target_constraints_sql_execution(self):
-        """ensure_target_constraints must verify check constraints on AR and AP allow >= 0."""
+        """ensure_target_constraints must verify check constraints on AR/AP and display_seq NUMERIC on menu tables."""
         mock_conn = MagicMock()
         mock_cur = MagicMock()
         mock_conn.cursor.return_value.__enter__.return_value = mock_cur
 
         ensure_target_constraints(mock_conn)
 
-        self.assertEqual(mock_cur.execute.call_count, 2)
+        self.assertEqual(mock_cur.execute.call_count, 6)
         call_sqls = [call[0][0] for call in mock_cur.execute.call_args_list]
         self.assertTrue(any("rnt_accounts_receivable_amount_check" in s for s in call_sqls))
         self.assertTrue(any("rnt_accounts_payable_amount_check" in s for s in call_sqls))
+        self.assertTrue(any("rnt_menu_tabs" in s and "display_seq" in s and "NUMERIC" in s for s in call_sqls))
+        self.assertTrue(any("rnt_menus" in s and "display_seq" in s and "NUMERIC" in s for s in call_sqls))
+        self.assertTrue(any("rnt_menu_pages" in s and "display_seq" in s and "NUMERIC" in s for s in call_sqls))
+        self.assertTrue(any("rnt_menu_links" in s and "display_seq" in s and "NUMERIC" in s for s in call_sqls))
         mock_conn.commit.assert_called_once()
 
     def test_synchronize_sequences(self):

@@ -292,15 +292,6 @@ export class ContactService {
         bu.business_id,
         bu.parent_business_id,
         bu.business_name,
-        bu.tax_id,
-        bu.contact_name,
-        bu.contact_phone,
-        bu.contact_email,
-        bu.address1,
-        bu.address2,
-        bu.city,
-        bu.state,
-        bu.zipcode,
         bu.active_yn,
         bu.created_at,
         bu.updated_at,
@@ -326,15 +317,6 @@ export class ContactService {
         bu.business_id,
         bu.parent_business_id,
         bu.business_name,
-        bu.tax_id,
-        bu.contact_name,
-        bu.contact_phone,
-        bu.contact_email,
-        bu.address1,
-        bu.address2,
-        bu.city,
-        bu.state,
-        bu.zipcode,
         bu.active_yn,
         bu.created_at,
         bu.updated_at,
@@ -361,30 +343,21 @@ export class ContactService {
 
     const insertSql = `
       INSERT INTO rnt_business_units (
-        parent_business_id, business_name, tax_id, contact_name,
-        contact_phone, contact_email, address1, address2, city, state, zipcode, active_yn
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        parent_business_id, business_name, active_yn
+      ) VALUES ($1, $2, $3)
       RETURNING
-        business_id, parent_business_id, business_name, tax_id, contact_name,
-        contact_phone, contact_email, address1, address2, city, state, zipcode,
+        business_id, parent_business_id, business_name,
         active_yn, created_at, updated_at;
     `;
 
-    const state = input.state ? input.state.toUpperCase().slice(0, 2) : null;
-    const parentId = input.parentBusinessId ? input.parentBusinessId.toString() : null;
+    let parentId: string | null = null;
+    if (input.parentBusinessId !== undefined && input.parentBusinessId !== null && input.parentBusinessId !== '0' && input.parentBusinessId !== 0) {
+      parentId = input.parentBusinessId.toString();
+    }
 
     const params = [
       parentId,
       input.businessName.trim(),
-      input.taxId?.trim() || null,
-      input.contactName?.trim() || null,
-      input.contactPhone?.trim() || null,
-      input.contactEmail?.trim() || null,
-      input.address1?.trim() || null,
-      input.address2?.trim() || null,
-      input.city?.trim() || null,
-      state,
-      input.zipcode?.trim() || null,
       input.activeYn || 'Y',
     ];
 
