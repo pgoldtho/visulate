@@ -41,7 +41,7 @@ Automated Financial Reconciliation       Document OCR, Payments & Yardi   Nuxt 3
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `wp-01-schema` | Target PostgreSQL Schema & Migration Scripts | `feat/wp-01-schema` | None | [`work-packages/wp-01-schema.md`](work-packages/wp-01-schema.md) | Ready |
 | `wp-02-data-migration` | Oracle to PostgreSQL Data Extraction & Loading Pipeline | `feat/wp-02-data-migration` | `wp-01-schema` | [`work-packages/wp-02-data-migration.md`](work-packages/wp-02-data-migration.md) | Ready |
-| `wp-03-backend-domain-services` | Core Property, Tenancy & Contact Backend Services | `feat/wp-03-backend-domain-services` | `wp-01-schema` | [`work-packages/wp-03-backend-domain-services.md`](work-packages/wp-03-backend-domain-services.md) | Ready |
+| `wp-03-backend-domain-services` | Core Property, Tenancy, Contact & Navigation Backend Services | `feat/wp-03-backend-domain-services` | `wp-01-schema` | [`work-packages/wp-03-backend-domain-services.md`](work-packages/wp-03-backend-domain-services.md) | Ready |
 | `wp-04-accounting-ledger-engine` | General Ledger, Billing & Double-Entry Accounting Service | `feat/wp-04-accounting-ledger-engine` | `wp-01-schema`, `wp-03-backend-domain-services` | [`work-packages/wp-04-accounting-ledger-engine.md`](work-packages/wp-04-accounting-ledger-engine.md) | Ready |
 | `wp-05-ai-intake-copilot` | Document OCR, Smart Payment Allocation & Natural Language Copilot | `feat/wp-05-ai-intake-copilot` | `wp-03-backend-domain-services`, `wp-04-accounting-ledger-engine` | [`work-packages/wp-05-ai-intake-copilot.md`](work-packages/wp-05-ai-intake-copilot.md) | Ready |
 | `wp-06-web-frontend` | Responsive Nuxt 3 / Vue 3 / shadcn-vue UI & Management Dashboard | `feat/wp-06-web-frontend` | `wp-03-backend-domain-services`, `wp-04-accounting-ledger-engine` | [`work-packages/wp-06-web-frontend.md`](work-packages/wp-06-web-frontend.md) | Ready |
@@ -132,35 +132,45 @@ Develop and execute a self-contained, native Python streaming ETL pipeline using
 ### Work Package 3: Backend Domain Services & REST APIs (`wp-03-backend-domain-services`)
 
 - **Package ID**: `wp-03-backend-domain-services`
-- **Title**: Core Property, Tenancy & Contact Backend Services
+- **Title**: Core Property, Tenancy, Contact & Navigation Backend Services
 - **Target Repo**: `visulate`
 - **Suggested Branch**: `feat/wp-03-backend-domain-services`
 - **Design Document**: `docs/projects/property-management/02-designs/02-application-services-tdd.md`
 - **Standalone Spec**: `docs/projects/property-management/02-designs/work-packages/wp-03-backend-domain-services.md`
 - **Dependencies**: `["wp-01-schema"]`
-- **Scope Tags**: `["backend", "domain-services", "api", "typescript"]`
+- **Scope Tags**: `["backend", "domain-services", "api", "typescript", "navigation", "business-units"]`
 
 #### Goal
-Implement the core TypeScript backend service layer for Properties, Units, Tenants, Leases, and Contacts, replacing legacy PHP classes (`rnt_properties.class.php`, `rnt_tenants.class.php`, `rnt_agreement.class.php`) and providing secure, authenticated REST APIs.
+Implement the core TypeScript backend service layer for Properties, Units, Tenancy, Contacts, Multi-Tenant Business Unit Hierarchy, and Role-Based Dynamic Navigation, replacing legacy procedural PHP classes (`rnt_properties.class.php`, `rnt_tenants.class.php`, `rnt_agreement.class.php`, `rnt_business_units.class.php`, `rnt_menus.class.php`, `Menu.class.php`, `Menu3.class.php`) and Oracle packages (`RNT_PROPERTIES_PKG`, `RNT_TENANCY_AGREEMENT_PKG`, `RNT_BUSINESS_UNITS_PKG`, `RNT_MENUS_PKG`, `RNT_MENU_TABS_PKG`) with authenticated REST APIs.
 
 #### Source Context
-- Legacy PHP files: `code/php/classes/database/rnt_properties.class.php`, `rnt_tenants.class.php`, `rnt_agreement.class.php`.
-- Key entities: Properties (with PostGIS geocoding), Units (amenities, status transitions), Tenants, Leases.
+- Legacy PHP files: `code/php/classes/database/rnt_properties.class.php`, `rnt_tenants.class.php`, `rnt_agreement.class.php`, `rnt_business_units.class.php`, `rnt_menus.class.php`, `Menu.class.php`, `Menu3.class.php`.
+- Legacy PL/SQL: `code/database/plsql/rnt_business_units_pkg.sql`, `code/database/plsql/rnt_menus_pkg.sql`.
+- Key entities: Properties (with PostGIS geocoding), Units (amenities, status transitions), Tenants, Leases, Business Units (`parent_business_id`, recursive CTE `v_business_units_hierarchy`), and Navigation (`rnt_menu_tabs`, `rnt_menu_roles`, `rnt_menus`, `rnt_menu_pages`, `rnt_menu_links`).
 
-#### Exact Target Files to Create
-1. `packages/server/src/domains/properties/property.service.ts`: Property and Unit CRUD, occupancy tracking, PostGIS queries.
+#### Exact Target Files to Create / Maintain
+1. `packages/server/src/domains/properties/property.service.ts`: Property and Unit CRUD, occupancy tracking, PostGIS spatial queries.
 2. `packages/server/src/domains/tenancy/tenancy.service.ts`: Tenant lifecycle, agreement creation, renewals, action logging.
-3. `packages/server/src/domains/contacts/contact.service.ts`: People directory and business unit management.
-4. `packages/server/src/api/routes/property.router.ts`: Fastify/Express REST endpoints.
-5. `packages/server/src/api/routes/tenancy.router.ts`: Tenancy agreement REST endpoints.
-6. `packages/server/tests/property.service.test.ts`: Unit and integration test suite.
+3. `packages/server/src/domains/contacts/contact.service.ts`: People directory, tenant management, business unit hierarchy, cycle detection, deletion guards, and Menu3 property selector.
+4. `packages/server/src/domains/navigation/navigation.service.ts`: Role-based navigation tabs, L3 contextual menus, pages, links, and persona tree hydration.
+5. `packages/server/src/api/routes/property.router.ts`: Property and unit REST endpoints.
+6. `packages/server/src/api/routes/tenancy.router.ts`: Tenancy agreement REST endpoints.
+7. `packages/server/src/api/routes/contact.router.ts`: Contact and business unit REST endpoints.
+8. `packages/server/src/api/routes/navigation.router.ts`: Role-based navigation REST endpoints.
+9. `packages/server/tests/property.service.test.ts`: Property unit and integration test suite.
+10. `packages/server/tests/tenancy.service.test.ts`: Tenancy lifecycle test suite.
+11. `packages/server/tests/contact.service.test.ts`: People directory, business unit hierarchy, and deletion guard tests.
+12. `packages/server/tests/navigation.service.test.ts`: Navigation tabs, roles, menus, pages, and link tests.
+13. `packages/server/tests/api.test.ts`: End-to-end HTTP integration tests.
 
 #### Acceptance Criteria & Verification Commands
 - [ ] 100% test coverage for Property and Agreement creation workflows.
-- [ ] Optimistic concurrency control verifies `updated_at` timestamps on update.
+- [ ] Optimistic concurrency control verifies `updated_at` timestamps on update across properties and business units.
+- [ ] Business unit portfolio hierarchy (`parent_business_id`, recursive tree, cycle prevention, deletion guards) verified.
+- [ ] Role-based dynamic navigation and persona tree hydration verified against `rnt_menu_*` data model.
 - [ ] Automated verification command:
   ```bash
-  npm --prefix packages/server test -- --grep "Property|Tenancy"
+  npm --prefix packages/server test -- --grep "Property|Tenancy|Contact|Navigation"
   ```
 
 ---

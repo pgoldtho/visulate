@@ -86,7 +86,7 @@ export function createApp(deps: AppDependencies): Express {
   app.use('/api/v1/contacts', createContactRouter(contactService));
   app.use('/api/v1/navigation', createNavigationRouter(navigationService));
 
-  app.get('/api/v1/business-units/hierarchy', async (_req: Request, res: Response, next) => {
+  app.get(['/api/v1/business-units/hierarchy', '/api/v1/business-units/tree'], async (_req: Request, res: Response, next) => {
     try {
       const hierarchy = await contactService.getBusinessUnitsHierarchy();
       res.json(hierarchy);
@@ -118,6 +118,35 @@ export function createApp(deps: AppDependencies): Express {
     try {
       const unit = await contactService.getBusinessUnitById(req.params.id);
       res.json(unit);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.put('/api/v1/business-units/:id', async (req: Request, res: Response, next) => {
+    try {
+      const expectedUpdatedAt = (req.header('If-Match') || req.body.expectedUpdatedAt) as string | undefined;
+      const unit = await contactService.updateBusinessUnit(req.params.id, req.body, expectedUpdatedAt);
+      res.json(unit);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.delete('/api/v1/business-units/:id', async (req: Request, res: Response, next) => {
+    try {
+      await contactService.deleteBusinessUnit(req.params.id);
+      res.status(204).send();
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get('/api/v1/business-units/:id/properties', async (req: Request, res: Response, next) => {
+    try {
+      const includeSubunits = req.query.includeSubunits !== 'false';
+      const properties = await contactService.getPropertiesForBusinessUnit(req.params.id, includeSubunits);
+      res.json(properties);
     } catch (err) {
       next(err);
     }

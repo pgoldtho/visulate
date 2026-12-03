@@ -315,4 +315,185 @@ export class NavigationService {
       };
     });
   }
+
+  /**
+   * Deletes a navigation tab and its associated roles, menus, pages, and links.
+   */
+  async deleteTab(tabName: string): Promise<void> {
+    if (!tabName) throw new ValidationError('tabName is required');
+    const { rowCount } = await this.pool.query('DELETE FROM rnt_menu_tabs WHERE tab_name = $1', [tabName]);
+    if (rowCount === 0) {
+      throw new NotFoundError('MenuTab', tabName);
+    }
+  }
+
+  /**
+   * Creates or updates a Level 3 contextual side navigation menu section.
+   */
+  async createMenu(input: CreateMenuInput): Promise<MenuSection> {
+    if (!input.tabName || !input.menuName || !input.menuTitle) {
+      throw new ValidationError('tabName, menuName, and menuTitle are required');
+    }
+
+    const sql = `
+      INSERT INTO rnt_menus (tab_name, menu_name, parent_tab, menu_title, display_seq)
+      VALUES ($1, $2, $3, $4, $5)
+      ON CONFLICT (tab_name, menu_name) DO UPDATE
+      SET menu_title = EXCLUDED.menu_title,
+          parent_tab = EXCLUDED.parent_tab,
+          display_seq = EXCLUDED.display_seq
+      RETURNING tab_name, menu_name, parent_tab, menu_title, display_seq, created_at, updated_at;
+    `;
+
+    const { rows } = await this.pool.query(sql, [
+      input.tabName,
+      input.menuName,
+      input.parentTab || null,
+      input.menuTitle,
+      input.displaySeq || 0,
+    ]);
+
+    const m = rows[0];
+    return {
+      tabName: m.tab_name,
+      menuName: m.menu_name,
+      parentTab: m.parent_tab || null,
+      menuTitle: m.menu_title,
+      displaySeq: Number(m.display_seq || 0),
+      pages: [],
+      links: [],
+      createdAt: m.created_at ? new Date(m.created_at).toISOString() : undefined,
+      updatedAt: m.updated_at ? new Date(m.updated_at).toISOString() : undefined,
+    };
+  }
+
+  /**
+   * Deletes a Level 3 menu section.
+   */
+  async deleteMenu(tabName: string, menuName: string): Promise<void> {
+    if (!tabName || !menuName) throw new ValidationError('tabName and menuName are required');
+    const { rowCount } = await this.pool.query(
+      'DELETE FROM rnt_menus WHERE tab_name = $1 AND menu_name = $2',
+      [tabName, menuName]
+    );
+    if (rowCount === 0) {
+      throw new NotFoundError('MenuSection', `${tabName}/${menuName}`);
+    }
+  }
+
+  /**
+   * Creates or updates a content page within a menu.
+   */
+  async createPage(input: CreatePageInput): Promise<MenuPage> {
+    if (!input.tabName || !input.menuName || !input.pageName || !input.pageTitle) {
+      throw new ValidationError('tabName, menuName, pageName, and pageTitle are required');
+    }
+
+    const subPage = input.subPage || '1';
+    const sql = `
+      INSERT INTO rnt_menu_pages (
+        tab_name, menu_name, page_name, sub_page, page_title, display_seq, header_content, body_content
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      ON CONFLICT (tab_name, menu_name, page_name, sub_page) DO UPDATE
+      SET page_title = EXCLUDED.page_title,
+          display_seq = EXCLUDED.display_seq,
+          header_content = EXCLUDED.header_content,
+          body_content = EXCLUDED.body_content
+      RETURNING tab_name, menu_name, page_name, sub_page, page_title, display_seq, header_content, body_content, created_at, updated_at;
+    `;
+
+    const { rows } = await this.pool.query(sql, [
+      input.tabName,
+      input.menuName,
+      input.pageName,
+      subPage,
+      input.pageTitle,
+      input.displaySeq || 0,
+      input.headerContent || null,
+      input.bodyContent || null,
+    ]);
+
+    const r = rows[0];
+    return {
+      tabName: r.tab_name,
+      menuName: r.menu_name,
+      pageName: r.page_name,
+      subPage: r.sub_page,
+      pageTitle: r.page_title,
+      displaySeq: Number(r.display_seq || 0),
+      headerContent: r.header_content || null,
+      bodyContent: r.body_content || null,
+      createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
+      updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
+    };
+  }
+
+  /**
+   * Deletes a page within a menu.
+   */
+  async deletePage(tabName: string, menuName: string, pageName: string, subPage: string = '1'): Promise<void> {
+    if (!tabName || !menuName || !pageName) {
+      throw new ValidationError('tabName, menuName, and pageName are required');
+    }
+    const { rowCount } = await this.pool.query(
+      'DELETE FROM rnt_menu_pages WHERE tab_name = $1 AND menu_name = $2 AND page_name = $3 AND sub_page = $4',
+      [tabName, menuName, pageName, subPage]
+    );
+    if (rowCount === 0) {
+      throw new NotFoundError('MenuPage', `${tabName}/${menuName}/${pageName}/${subPage}`);
+    }
+  }
+
+  /**
+   * Creates or updates a hypertext navigation link in a menu.
+   */
+  async createLink(input: CreateLinkInput): Promise<MenuLink> {
+    if (!input.tabName || !input.menuName || !input.linkTitle || !input.linkUrl) {
+      throw new ValidationError('tabName, menuName, linkTitle, and linkUrl are required');
+    }
+
+    const sql = `
+      INSERT INTO rnt_menu_links (tab_name, menu_name, link_title, link_url, display_seq)
+      VALUES ($1, $2, $3, $4, $5)
+      ON CONFLICT (tab_name, menu_name, link_title) DO UPDATE
+      SET link_url = EXCLUDED.link_url,
+          display_seq = EXCLUDED.display_seq
+      RETURNING tab_name, menu_name, link_title, link_url, display_seq, created_at, updated_at;
+    `;
+
+    const { rows } = await this.pool.query(sql, [
+      input.tabName,
+      input.menuName,
+      input.linkTitle,
+      input.linkUrl,
+      input.displaySeq || 0,
+    ]);
+
+    const l = rows[0];
+    return {
+      tabName: l.tab_name,
+      menuName: l.menu_name,
+      linkTitle: l.link_title,
+      linkUrl: l.link_url,
+      displaySeq: Number(l.display_seq || 0),
+      createdAt: l.created_at ? new Date(l.created_at).toISOString() : undefined,
+      updatedAt: l.updated_at ? new Date(l.updated_at).toISOString() : undefined,
+    };
+  }
+
+  /**
+   * Deletes a navigation link from a menu.
+   */
+  async deleteLink(tabName: string, menuName: string, linkTitle: string): Promise<void> {
+    if (!tabName || !menuName || !linkTitle) {
+      throw new ValidationError('tabName, menuName, and linkTitle are required');
+    }
+    const { rowCount } = await this.pool.query(
+      'DELETE FROM rnt_menu_links WHERE tab_name = $1 AND menu_name = $2 AND link_title = $3',
+      [tabName, menuName, linkTitle]
+    );
+    if (rowCount === 0) {
+      throw new NotFoundError('MenuLink', `${tabName}/${menuName}/${linkTitle}`);
+    }
+  }
 }

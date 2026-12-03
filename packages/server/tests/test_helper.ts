@@ -409,7 +409,100 @@ export class MockDatabasePool implements IDatabasePool {
       return mockResult<T>([person], 1);
     }
 
-    // 12c. SELECT FROM rnt_business_units
+    // 12b. WITH RECURSIVE accessible_bus
+    if (trimmed.includes('WITH RECURSIVE accessible_bus')) {
+      const rootId = params[0]?.toString();
+      const resolved = new Set<string>();
+      if (rootId) {
+        resolved.add(rootId);
+        let added = true;
+        while (added) {
+          added = false;
+          for (const bu of this.businessUnits.values()) {
+            if (bu.parent_business_id && resolved.has(bu.parent_business_id.toString()) && !resolved.has(bu.business_id.toString())) {
+              resolved.add(bu.business_id.toString());
+              added = true;
+            }
+          }
+        }
+      }
+      const rows = Array.from(resolved).map((id) => ({ business_id: id }));
+      return mockResult<T>(rows, rows.length);
+    }
+
+    // 12c. Deletion Guard Checks
+    if (trimmed.includes('FROM rnt_business_units') && trimmed.includes('WHERE parent_business_id = $1 LIMIT 1')) {
+      const parentId = params[0]?.toString();
+      const child = Array.from(this.businessUnits.values()).find((b) => b.parent_business_id === parentId);
+      return mockResult<T>(child ? [{ 1: 1 }] : []);
+    }
+    if (trimmed.includes('FROM rnt_properties') && trimmed.includes('WHERE business_id = $1 LIMIT 1')) {
+      const buId = params[0]?.toString();
+      const prop = Array.from(this.properties.values()).find((p) => p.business_id === buId);
+      return mockResult<T>(prop ? [{ 1: 1 }] : []);
+    }
+    if (trimmed.includes('FROM rnt_user_assignments') && trimmed.includes('WHERE business_id = $1 LIMIT 1')) {
+      return mockResult<T>([]);
+    }
+    if (trimmed.includes('FROM rnt_ledger_entries') && trimmed.includes('WHERE business_id = $1 LIMIT 1')) {
+      const buId = params[0]?.toString();
+      const entry = Array.from(this.ledgerEntries.values()).find((l) => l.business_id === buId);
+      return mockResult<T>(entry ? [{ 1: 1 }] : []);
+    }
+
+    // 12d. SELECT FROM rnt_business_units
+    if (trimmed.includes('FROM rnt_business_units bu') && trimmed.includes('LEFT JOIN rnt_properties p') && trimmed.includes('bu.business_id = ANY($1)')) {
+      const ids = (params[0] as string[]).map(String);
+      const rows: any[] = [];
+      for (const id of ids) {
+        const bu = this.businessUnits.get(id);
+        if (!bu) continue;
+        const buProps = Array.from(this.properties.values()).filter((p) => p.business_id === id);
+        if (buProps.length === 0) {
+          rows.push({
+            business_id: bu.business_id,
+            business_name: bu.business_name,
+            parent_business_id: bu.parent_business_id,
+            property_id: null,
+            property_name: null,
+            address1: null,
+          });
+        } else {
+          for (const p of buProps) {
+            rows.push({
+              business_id: bu.business_id,
+              business_name: bu.business_name,
+              parent_business_id: bu.parent_business_id,
+              property_id: p.property_id,
+              property_name: p.name,
+              address1: p.address1,
+            });
+          }
+        }
+      }
+      return mockResult<T>(rows, rows.length);
+    }
+
+    if (trimmed.includes('FROM rnt_business_units') && trimmed.includes('LOWER(business_name) = LOWER(')) {
+      const name = params[params.length - 1]?.toString().toLowerCase();
+      const parentId = params.length > 1 && trimmed.includes('parent_business_id =') ? params[params.length - 2]?.toString() : null;
+      const excludeId = trimmed.includes('business_id <> $1') ? params[0]?.toString() : null;
+
+      const duplicates = Array.from(this.businessUnits.values()).filter((b) => {
+        if (excludeId && b.business_id === excludeId) return false;
+        if (b.business_name?.toLowerCase() !== name) return false;
+        const bParent = b.parent_business_id ? b.parent_business_id.toString() : null;
+        return bParent === parentId;
+      });
+      return mockResult<T>(duplicates.length > 0 ? [{ 1: 1 }] : []);
+    }
+
+    if (trimmed.includes('FROM rnt_business_units') && (trimmed.includes('WHERE business_id = $1') || trimmed.includes('WHERE business_id = $1 FOR UPDATE'))) {
+      const buId = params[0]?.toString();
+      const bu = this.businessUnits.get(buId);
+      return mockResult<T>(bu ? [bu] : []);
+    }
+
     if (trimmed.includes('FROM rnt_business_units')) {
       if (trimmed.includes('bu.business_id = $1')) {
         const buId = params[0]?.toString();
@@ -435,7 +528,30 @@ export class MockDatabasePool implements IDatabasePool {
       return mockResult<T>(results, results.length);
     }
 
-    // 12d. INSERT INTO rnt_business_units
+    // 12e. UPDATE rnt_business_units
+    if (trimmed.includes('UPDATE rnt_business_units')) {
+      const name = params[0];
+      const parentId = params[1]?.toString() || null;
+      const activeYn = params[2] || 'Y';
+      const buId = params[3]?.toString();
+      const bu = this.businessUnits.get(buId);
+      if (bu) {
+        bu.business_name = name;
+        bu.parent_business_id = parentId;
+        bu.active_yn = activeYn;
+        bu.updated_at = new Date();
+      }
+      return mockResult<T>(bu ? [bu] : []);
+    }
+
+    // 12f. DELETE FROM rnt_business_units
+    if (trimmed.includes('DELETE FROM rnt_business_units WHERE business_id = $1')) {
+      const buId = params[0]?.toString();
+      this.businessUnits.delete(buId);
+      return mockResult<T>([], 1);
+    }
+
+    // 12g. INSERT INTO rnt_business_units
     if (trimmed.includes('INSERT INTO rnt_business_units')) {
       const id = this.nextId();
       const now = new Date();
@@ -451,30 +567,30 @@ export class MockDatabasePool implements IDatabasePool {
       return mockResult<T>([bu], 1);
     }
 
-    // 12e. SELECT FROM v_business_units_hierarchy
+    // 12h. SELECT FROM v_business_units_hierarchy
     if (trimmed.includes('FROM v_business_units_hierarchy')) {
-      const rows = [
-        {
-          business_id: '1',
-          parent_business_id: null,
-          business_name: 'Brevard Property Management LLC',
-          level_business: 1,
-          hierarchy_path: ['1'],
-          root_portfolio_id: '1',
-          root_portfolio_name: 'Brevard Property Management LLC',
-          active_yn: 'Y',
-        },
-        {
-          business_id: '2',
-          parent_business_id: '1',
-          business_name: 'Space Coast Rentals Inc',
-          level_business: 2,
-          hierarchy_path: ['1', '2'],
-          root_portfolio_id: '1',
-          root_portfolio_name: 'Brevard Property Management LLC',
-          active_yn: 'Y',
-        },
-      ];
+      const allBus = Array.from(this.businessUnits.values());
+      const rows: any[] = [];
+      const traverse = (parentId: string | null, path: string[], level: number, rootId: string, rootName: string) => {
+        const children = allBus.filter((b) => (b.parent_business_id ? b.parent_business_id.toString() : null) === parentId);
+        for (const child of children) {
+          const currentPath = [...path, child.business_id.toString()];
+          const cRootId = parentId === null ? child.business_id.toString() : rootId;
+          const cRootName = parentId === null ? child.business_name : rootName;
+          rows.push({
+            business_id: child.business_id.toString(),
+            parent_business_id: child.parent_business_id ? child.parent_business_id.toString() : null,
+            business_name: child.business_name,
+            level_business: level,
+            hierarchy_path: currentPath,
+            root_portfolio_id: cRootId,
+            root_portfolio_name: cRootName,
+            active_yn: child.active_yn || 'Y',
+          });
+          traverse(child.business_id.toString(), currentPath, level + 1, cRootId, cRootName);
+        }
+      };
+      traverse(null, [], 1, '', '');
       return mockResult<T>(rows, rows.length);
     }
 
@@ -537,6 +653,93 @@ export class MockDatabasePool implements IDatabasePool {
       const tabName = params[0]?.toString();
       const links = Array.from(this.menuLinks.values()).filter((l) => l.tab_name === tabName);
       return mockResult<T>(links, links.length);
+    }
+
+    // 12k. Navigation Mutations
+    if (trimmed.includes('INSERT INTO rnt_menu_tabs')) {
+      const tab = {
+        tab_name: params[0],
+        tab_title: params[1],
+        parent_tab: params[2] || null,
+        display_seq: Number(params[3] || 0),
+        tab_href: params[4] || null,
+        created_at: new Date(),
+        updated_at: new Date(),
+      };
+      this.menuTabs.set(tab.tab_name, tab);
+      return mockResult<T>([tab], 1);
+    }
+    if (trimmed.includes('DELETE FROM rnt_menu_tabs WHERE tab_name = $1')) {
+      const tabName = params[0];
+      const existed = this.menuTabs.delete(tabName);
+      for (const [k, v] of this.menuRoles.entries()) {
+        if (v.tab_name === tabName) this.menuRoles.delete(k);
+      }
+      for (const [k, v] of this.menus.entries()) {
+        if (v.tab_name === tabName) this.menus.delete(k);
+      }
+      return mockResult<T>([], existed ? 1 : 0);
+    }
+    if (trimmed.includes('INSERT INTO rnt_menu_roles')) {
+      this.menuRoles.set(`${params[0]}:${params[1]}`, { tab_name: params[0], role_id: params[1] });
+      return mockResult<T>([], 1);
+    }
+    if (trimmed.includes('INSERT INTO rnt_menus')) {
+      const menu = {
+        tab_name: params[0],
+        menu_name: params[1],
+        parent_tab: params[2] || null,
+        menu_title: params[3],
+        display_seq: Number(params[4] || 0),
+        created_at: new Date(),
+        updated_at: new Date(),
+      };
+      this.menus.set(`${menu.tab_name}:${menu.menu_name}`, menu);
+      return mockResult<T>([menu], 1);
+    }
+    if (trimmed.includes('DELETE FROM rnt_menus WHERE tab_name = $1 AND menu_name = $2')) {
+      const key = `${params[0]}:${params[1]}`;
+      const existed = this.menus.delete(key);
+      return mockResult<T>([], existed ? 1 : 0);
+    }
+    if (trimmed.includes('INSERT INTO rnt_menu_pages')) {
+      const page = {
+        tab_name: params[0],
+        menu_name: params[1],
+        page_name: params[2],
+        sub_page: params[3] || '1',
+        page_title: params[4],
+        display_seq: Number(params[5] || 0),
+        header_content: params[6] || null,
+        body_content: params[7] || null,
+        created_at: new Date(),
+        updated_at: new Date(),
+      };
+      this.menuPages.set(`${page.tab_name}:${page.menu_name}:${page.page_name}:${page.sub_page}`, page);
+      return mockResult<T>([page], 1);
+    }
+    if (trimmed.includes('DELETE FROM rnt_menu_pages WHERE tab_name = $1 AND menu_name = $2 AND page_name = $3')) {
+      const key = `${params[0]}:${params[1]}:${params[2]}:${params[3] || '1'}`;
+      const existed = this.menuPages.delete(key);
+      return mockResult<T>([], existed ? 1 : 0);
+    }
+    if (trimmed.includes('INSERT INTO rnt_menu_links')) {
+      const link = {
+        tab_name: params[0],
+        menu_name: params[1],
+        link_title: params[2],
+        link_url: params[3],
+        display_seq: Number(params[4] || 0),
+        created_at: new Date(),
+        updated_at: new Date(),
+      };
+      this.menuLinks.set(`${link.tab_name}:${link.menu_name}:${link.link_title}`, link);
+      return mockResult<T>([link], 1);
+    }
+    if (trimmed.includes('DELETE FROM rnt_menu_links WHERE tab_name = $1 AND menu_name = $2 AND link_title = $3')) {
+      const key = `${params[0]}:${params[1]}:${params[2]}`;
+      const existed = this.menuLinks.delete(key);
+      return mockResult<T>([], existed ? 1 : 0);
     }
 
     // 13. INSERT INTO rnt_tenant

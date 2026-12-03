@@ -90,18 +90,20 @@
     },
     {
       "id": "wp-03-backend-domain-services",
-      "title": "Core Property, Tenancy & Contact Backend Services",
-      "summary": "TypeScript backend services for Properties, Units, Tenants, Leases, and Contacts replacing legacy PHP classes with REST APIs and optimistic concurrency.",
+      "title": "Core Property, Tenancy, Contact & Navigation Backend Services",
+      "summary": "TypeScript backend domain services for Properties, Units, Tenancy, Contacts, Multi-Tenant Business Unit Hierarchy, and Role-Based Dynamic Navigation replacing legacy PHP classes and Oracle packages (RNT_PROPERTIES_PKG, RNT_TENANCY_AGREEMENT_PKG, RNT_BUSINESS_UNITS_PKG, RNT_MENUS_PKG, RNT_MENU_TABS_PKG) with REST APIs, optimistic concurrency, and Menu3 property selection parity.",
       "designDoc": "docs/projects/property-management/02-designs/02-application-services-tdd.md",
       "specPath": "docs/projects/property-management/02-designs/work-packages/wp-03-backend-domain-services.md",
       "targetRepo": "visulate",
       "branch": "feat/wp-03-backend-domain-services",
-      "status": "in_progress",
+      "status": "review",
       "scope": [
         "backend",
         "domain-services",
         "api",
-        "typescript"
+        "typescript",
+        "navigation",
+        "business-units"
       ],
       "dependsOn": [
         "wp-01-schema"
@@ -192,6 +194,6 @@
     }
   ],
   "createdAt": "2026-11-25T16:32:03.044Z",
-  "updatedAt": "2026-12-01T18:43:25.635349+00:00",
+  "updatedAt": "2026-12-02T23:45:17.105826+00:00",
   "installGuidePath": "docs/projects/property-management/04-install-guide.md"
 }

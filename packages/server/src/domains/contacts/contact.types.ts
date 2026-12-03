@@ -80,6 +80,14 @@ export interface BusinessUnit {
   businessId: string;
   parentBusinessId?: string | null;
   businessName: string;
+  activeYn: 'Y' | 'N';
+  propertyCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+  /**
+   * @deprecated Normalized to rnt_people and rnt_bu_suppliers in Migration 006.
+   * Retained for backward-compatible payload shaping.
+   */
   taxId?: string | null;
   contactName?: string | null;
   contactPhone?: string | null;
@@ -89,15 +97,15 @@ export interface BusinessUnit {
   city?: string | null;
   state?: string | null;
   zipcode?: string | null;
-  activeYn: 'Y' | 'N';
-  propertyCount?: number;
-  createdAt?: string;
-  updatedAt?: string;
 }
 
 export interface CreateBusinessUnitInput {
   businessName: string;
   parentBusinessId?: bigint | string | number | null;
+  activeYn?: 'Y' | 'N';
+  /**
+   * @deprecated Normalized to rnt_people in Migration 006.
+   */
   taxId?: string;
   contactName?: string;
   contactPhone?: string;
@@ -107,7 +115,23 @@ export interface CreateBusinessUnitInput {
   city?: string;
   state?: string;
   zipcode?: string;
+}
+
+export interface UpdateBusinessUnitInput {
+  businessName?: string;
+  parentBusinessId?: bigint | string | number | null;
   activeYn?: 'Y' | 'N';
+}
+
+export interface BusinessUnitPropertySummary {
+  businessId: string;
+  businessName: string;
+  parentBusinessId: string | null;
+  properties: Array<{
+    id: string;
+    address: string;
+    name?: string;
+  }>;
 }
 
 export interface BusinessUnitHierarchyNode {

@@ -259,4 +259,94 @@ describe('REST API Endpoints Integration Tests', () => {
     assert.strictEqual(menu.links.length, 1);
     assert.strictEqual(menu.links[0].linkTitle, 'External Report');
   });
+
+  it('PUT /api/v1/business-units/:id updates business unit and enforces optimistic concurrency', async () => {
+    const getRes = await request(app).get('/api/v1/business-units/2');
+    assert.strictEqual(getRes.status, 200);
+
+    const updateRes = await request(app)
+      .put('/api/v1/business-units/2')
+      .set('If-Match', getRes.body.updatedAt)
+      .send({ businessName: 'Space Coast Property Holdings' });
+
+    assert.strictEqual(updateRes.status, 200);
+    assert.strictEqual(updateRes.body.businessName, 'Space Coast Property Holdings');
+  });
+
+  it('GET /api/v1/business-units/tree returns recursive hierarchy tree', async () => {
+    const res = await request(app).get('/api/v1/business-units/tree');
+    assert.strictEqual(res.status, 200);
+    assert.ok(Array.isArray(res.body));
+    assert.strictEqual(res.body[0].businessId, '1');
+  });
+
+  it('GET /api/v1/business-units/:id/properties returns portfolio grouped properties (Menu3 parity)', async () => {
+    pool.properties.set('p-test', {
+      property_id: 'p-test',
+      business_id: '1',
+      name: 'Sunset Villas',
+      address1: '123 Ocean Dr',
+      status: 'ACTIVE',
+    });
+
+    const res = await request(app).get('/api/v1/business-units/1/properties?includeSubunits=true');
+    assert.strictEqual(res.status, 200);
+    assert.ok(Array.isArray(res.body));
+    const bu1 = res.body.find((b: any) => b.businessId === '1');
+    assert.ok(bu1);
+    assert.ok(bu1.properties.some((p: any) => p.name === 'Sunset Villas'));
+  });
+
+  it('Navigation admin endpoints (tabs, menus, pages, links) execute successfully', async () => {
+    // 1. Create tab
+    const tabRes = await request(app)
+      .post('/api/v1/navigation/tabs')
+      .send({
+        tabName: 'admin_test',
+        tabTitle: 'Admin Test Tab',
+        displaySeq: 99,
+      });
+    assert.strictEqual(tabRes.status, 201);
+
+    // 2. Create menu
+    const menuRes = await request(app)
+      .post('/api/v1/navigation/menus')
+      .send({
+        tabName: 'admin_test',
+        menuName: 'settings',
+        menuTitle: 'System Settings',
+        displaySeq: 10,
+      });
+    assert.strictEqual(menuRes.status, 201);
+
+    // 3. Create page
+    const pageRes = await request(app)
+      .post('/api/v1/navigation/pages')
+      .send({
+        tabName: 'admin_test',
+        menuName: 'settings',
+        pageName: 'config',
+        pageTitle: 'Configuration',
+        bodyContent: '<p>System Config</p>',
+      });
+    assert.strictEqual(pageRes.status, 201);
+
+    // 4. Create link
+    const linkRes = await request(app)
+      .post('/api/v1/navigation/links')
+      .send({
+        tabName: 'admin_test',
+        menuName: 'settings',
+        linkTitle: 'Docs',
+        linkUrl: 'https://visulate.com/docs',
+      });
+    assert.strictEqual(linkRes.status, 201);
+
+    // 5. Delete menu and tab
+    const delMenuRes = await request(app).delete('/api/v1/navigation/menus/admin_test/settings');
+    assert.strictEqual(delMenuRes.status, 204);
+
+    const delTabRes = await request(app).delete('/api/v1/navigation/tabs/admin_test');
+    assert.strictEqual(delTabRes.status, 204);
+  });
 });
