@@ -49,11 +49,13 @@ export function createNavigationRouter(navService: NavigationService): Router {
   /**
    * GET /api/v1/navigation/menus/:tabName
    * Lists Level 3 contextual side navigation menus, pages, and links for a tab.
+   * Accepts optional ?parentTab=... for L2 -> L1 fallback lookup.
    */
   router.get('/menus/:tabName', async (req: Request, res: Response, next) => {
     try {
       const { tabName } = req.params;
-      const menus = await navService.getMenusForTab(tabName);
+      const parentTab = req.query.parentTab as string | undefined;
+      const menus = await navService.getMenusForTab(tabName, parentTab);
       res.json(menus);
     } catch (err) {
       next(err);

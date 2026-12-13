@@ -1,46 +1,68 @@
-# specs
+# `specs`
 
-This directory serves as a central repository for a wide array of documentation, specifications, and auxiliary scripts related to the Visulate codebase. It encompasses design documents, functional requirements, whitepapers, data mapping details, and specific utility SQL scripts, providing a historical and current view of various system components.
+## Functional Overview
+
+The `specs` directory serves as the central archive of functional requirements, architectural and domain specifications, financial whitepapers, data-mapping guides, documentation templates, and ad-hoc utility SQL scripts for the Visulate platform. It captures the historical design and business domain context behind Visulate's property management, rental listing, public records ingestion, and real estate investment evaluation features.
+
+While active modernization designs live under `docs/projects/`, the artifacts in `specs` remain a valuable reference for understanding legacy Oracle data models, county public-record ETL workflows, rental advertising requirements, and real estate valuation methodologies.
+
+---
 
 ## Files & Component Responsibilities
 
-*   **`Amazon EC2 Environment.odt`**: Documentation detailing the setup and configuration of the Amazon EC2 environment for Visulate deployments.
-*   **`NOI_Estimates.odt`**: A document outlining the methodology and considerations for calculating Net Operating Income (NOI) estimates within the Visulate system.
-*   **`RatingsWhitePaper.docx`**: A whitepaper concerning ratings, likely related to property or investment evaluations.
-*   **`SingleFamilyRentalCMBS Evaluation.docx`**: Documentation focused on the evaluation processes for Single-Family Rental Commercial Mortgage-Backed Securities (CMBS).
-*   **`advertise_properties.doc`**: Specification document detailing the features and requirements for advertising properties. This document indicates interaction with property photo storage.
-*   **`advertise_properties_public.doc`**: Further specifications for publicly advertising rental properties, potentially an extension or refinement of `advertise_properties.doc`.
-*   **`brevard_mapping.doc`**: Documentation on the data mapping process from Brevard County Property Appraiser's data to the Visulate public records tables.
-*   **`kroll_multi_family.docx`**: A document likely related to multi-family property analysis, possibly in the context of Kroll rating agency standards or similar financial evaluations.
-*   **`vacancy_rate.sql`**: An Oracle PL/SQL script designed to calculate and output vacancy rates by iterating through business units, properties, and tenancy agreements.
-*   **`visulate_public_records.docx`**, **`visulate_public_records.odt`**: Comprehensive documentation pertaining to the design, acquisition, and utilization of public records data within the Visulate application.
-*   **`whitepaperTemplate.docx`**: A generic template for creating whitepapers, likely used for various analytical or technical documents within the project.
-*   **`wiki-requirements-template.txt`**: A plain text template outlining the structure and sections for requirements documentation intended for a wiki platform.
+| File | Format | Responsibility & Description |
+| :--- | :--- | :--- |
+| `Amazon EC2 Environment.odt` | OpenDocument Text | Infrastructure documentation detailing the setup and configuration of the Amazon EC2 deployment environment for Visulate. |
+| `NOI_Estimates.odt` | OpenDocument Text | Specification (authored 2013) outlining the methodology and tables for calculating Net Operating Income (NOI) estimates within Visulate. |
+| `RatingsWhitePaper.docx` | Word (DOCX) | Whitepaper covering property or real estate investment rating methodologies. |
+| `SingleFamilyRentalCMBS Evaluation.docx` | Word (DOCX) | Analytical documentation detailing evaluation criteria and methodologies for Single-Family Rental (SFR) Commercial Mortgage-Backed Securities (CMBS). |
+| `advertise_properties.doc` | Word (DOC) | Internal requirements specification (Oct 2008) for extending Visulate with public rental property searches, rental unit advertising from the rental agreements screen, and required data model and website structural changes. References `RNT_PROPERTY_PHOTOS`. |
+| `advertise_properties_public.doc` | Word (DOC) | Companion/externalized version of the Oct 2008 rental listings specification focusing on functional and data-entry requirements for advertising rental units via the tenant agreements screen. |
+| `brevard_mapping.doc` | Word (DOC) | Operational and data-mapping guide describing how Brevard County Property Appraiser Microsoft Access (`.mdb`) exports are configured via Windows ODBC System DSNs and mapped into Visulate public records tables. |
+| `kroll_multi_family.docx` | Word (DOCX) | Research/specification document covering multi-family property evaluation standards (e.g., Kroll rating agency criteria). |
+| `vacancy_rate.sql` | Oracle PL/SQL | Anonymous PL/SQL block that iterates through business units, properties, property units, and tenancy agreements to print property ownership windows (`date_purchased` – `date_sold`) alongside lease date ranges (`agreement_date` – `end_date`) via `DBMS_OUTPUT.PUT_LINE` for occupancy/vacancy inspection. |
+| `visulate_public_records.docx` | Word (DOCX) | Documentation covering the design, acquisition, and use of public property records data in Visulate (Word format). |
+| `visulate_public_records.odt` | OpenDocument Text | OpenDocument counterpart covering Visulate's public records data architecture and usage. |
+| `whitepaperTemplate.docx` | Word (DOCX) | Reusable Microsoft Word template for authoring Visulate analytical and technical whitepapers. |
+| `wiki-requirements-template.txt` | Plain Text (Wiki) | Plain-text wiki markup template (`==Heading==`, `<<toc>>`) defining standard sections for feature specs: Overview, Functional/UI/Performance Requirements, Design (Data Model, Code, UI), and Test Plans. |
+
+---
 
 ## Database Dependencies & Interactions
 
-This directory contains documents and scripts that directly interact with or specify interactions with several core Visulate database tables:
+Files directly within `specs` reference core rental management tables in the `PUBLIC` schema (originating in Oracle and migrated into the PostgreSQL schema in `packages/database/migrations/001_initial_schema.sql`):
 
-*   **`RNT_PROPERTY_PHOTOS`**: Referenced by `advertise_properties.doc`, this table is essential for storing and managing images associated with properties, particularly for rental listings and advertising.
-*   **`RNT_BUSINESS_UNITS`**: Utilized by `vacancy_rate.sql`, this table defines the organizational structure and business entities, playing a role in financial and operational reporting, such as calculating vacancy rates.
-*   **`RNT_PROPERTIES`**: Referenced by `vacancy_rate.sql`, this is a central table for storing detailed information about individual properties, crucial for many system functions including property advertising and vacancy analysis.
-*   **`RNT_TENANCY_AGREEMENT`**: Employed by `vacancy_rate.sql`, this table holds details about rental agreements, which are fundamental for tracking occupancy and calculating vacancy rates.
+| Database Object | Type | Referenced By | Access Pattern & Role |
+| :--- | :--- | :--- | :--- |
+| `PUBLIC.RNT_BUSINESS_UNITS` | `TABLE` | `specs/vacancy_rate.sql` | **Read (`SELECT`)**: Queried in cursor `cur_business_units` (`business_id`, `business_name`) ordered by `business_name` to group properties by business entity. Used broadly across PL/SQL (`rnt_business_units_pkg.sql`, `rnt_ledger_pkg.sql`), PHP, and TypeScript (`contact.service.ts`). |
+| `PUBLIC.RNT_PROPERTIES` | `TABLE` | `specs/vacancy_rate.sql` | **Read (`SELECT`)**: Queried in cursor `cur_properties` (`property_id`, `address1`, `date_purchased`, `date_sold`), filtered by `business_id` and joined to `RNT_PROPERTY_UNITS`. Central entity across legacy PL/SQL/PHP and modernized services (`property.service.ts`, `billing.service.ts`, `tenancy.service.ts`). |
+| `PUBLIC.RNT_PROPERTY_UNITS` | `TABLE` | `specs/vacancy_rate.sql` | **Read (`SELECT`)**: Joined directly with `RNT_PROPERTIES` on `property_id` inside `cur_properties` to retrieve `unit_id` and `unit_name` for per-unit lease inspection. *(Direct SQL reference complementing the indexed tables.)* |
+| `PUBLIC.RNT_TENANCY_AGREEMENT` | `TABLE` | `specs/vacancy_rate.sql` | **Read (`SELECT`)**: Queried in cursor `cur_agreements` (`agreement_date`, `end_date`) filtered by `unit_id` and ordered by `agreement_date` to list lease occupancy intervals per unit. |
+| `PUBLIC.RNT_PROPERTY_PHOTOS` | `TABLE` | `specs/advertise_properties.doc` | **Specification Reference**: Referenced in the rental listings requirements for storing and displaying property images in public advertisements (implemented in `rnt_property_photos_pkg.sql` and `rnt_property_photos.class.php`). |
+
+*(Note: Subdirectories also document additional schema dependencies, such as `PUBLIC.RNT_ACCOUNTS` in `specs/Bookkeeping/general_ledger.*` and `PUBLIC.RNT_EXPENSE_ITEMS` in `specs/buyer_role/property_analysis.doc`.)*
+
+---
 
 ## Submodules / Subdirectories
 
-This directory organizes further specialized documentation and design assets into several subdirectories:
+- **`architecture`**: Architectural documentation and web server configuration files covering deployment topology, security, and operations.
+- **`Bookkeeping`**: Legacy specification documents and diagrams detailing double-entry bookkeeping, general ledger design, and financial reporting (referencing tables such as `RNT_ACCOUNTS`).
+- **`buyer_role`**: Design specifications and documentation for Visulate's "Buyer Role", covering property investment analysis, advertising, and loan workflows (referencing tables such as `RNT_EXPENSE_ITEMS`).
+- **`creole`**: Core interfaces and foundational specification/reference assets for the Creole PHP database abstraction layer, defining contracts for connections, statements, result sets, and error handling.
+- **`datamodel`**: Data models, Entity-Relationship diagrams (Visio, Oracle XML), and supporting documentation for county public records (Brevard, Volusia) and the rental management schema.
+- **`help`**: Contains `error_code.doc`, documenting custom application error codes and descriptions for Oracle PL/SQL packages and their mapping to `RNT_ERROR_DESCRIPTION`.
+- **`leads`**: UI mockups and functional requirements for lead management workflows, including finding contacts and recording new leads.
+- **`training`**: Static training materials (`cfri.pptx`) with no direct code or database dependencies.
+- **`UI`**: Early UI prototypes, wireframes, layout standards, and mobile requirements for the Property, Tenant, and Payment modules.
+- **`Visio`**: Microsoft Visio diagrams illustrating visual specifications, ERDs, and conceptual business process models across Visulate.
 
-*   **`architecture`**: This directory houses crucial architectural documentation and web server configuration files for the Visulate system, covering deployment, security, and operational aspects. It serves as a central reference for the system's infrastructure.
-*   **`Bookkeeping`**: This directory contains legacy specification documents and diagrams crucial for understanding the design and evolution of the Visulate application's double-entry bookkeeping, general ledger, and financial reporting features, detailing interactions with core accounting database tables.
-*   **`buyer_role`**: This directory contains design specifications and documentation for the "Buyer Role" in Visulate, detailing features like property investment analysis, advertising, and loan processes, with dependencies on core rental management database tables.
-*   **`creole`**: This directory defines the core interfaces and foundational classes of the Creole PHP database abstraction layer, establishing the contract for database connections, statements, result sets, and error handling across various RDBMS platforms. It provides the architectural blueprint for the entire Creole library.
-*   **`datamodel`**: This directory contains data models, database diagrams (Visio, Oracle XML), and related documentation for various components like public records (Brevard, Volusia counties) and a rent management system within the Visulate codebase.
-*   **`help`**: This directory contains a binary document, `error_code.doc`, which defines custom application error codes and their descriptions, primarily for Oracle PL/SQL packages, and specifies their relationship with the `RNT_ERROR_DESCRIPTION` database table.
-*   **`leads`**: This directory contains design mockups and a requirements document detailing the user interfaces and functional requirements for lead management within the Visulate application, including processes for finding individuals and recording new leads.
-*   **`training`**: This directory contains static training materials, specifically a PowerPoint presentation (`cfri.pptx`), and has no direct code or database dependencies.
-*   **`UI`**: This directory contains early UI prototypes, design specifications, and related assets for the Visulate rental management system, detailing layouts for Property, Tenant, and Payment modules, along with foundational UI/layout standards and mobile requirements.
-*   **`Visio`**: This directory contains Microsoft Visio diagrams that serve as visual specifications, Entity-Relationship Diagrams (ERDs), and conceptual models for various business processes, data structures, and system components within the Visulate codebase.
+---
 
 ## Maintenance & Modernization Notes
 
-Many documents within this directory are in older `.doc` or `.odt` formats. For improved accessibility, version control, and collaborative editing, consider converting these to modern formats like Markdown or Google Docs. The `vacancy_rate.sql` script, while functional, is a procedural PL/SQL block; for reusability and integration into application logic, it could be refactored into a named stored procedure, function, or view if it represents a recurring business report. This directory's mixed nature of requirements, design, and auxiliary scripts suggests potential benefit from consolidation into a dedicated documentation platform (e.g., a wiki or Confluence) that allows for better organization, searchability, and linking to related code.
+1. **Legacy Binary Document Formats**: Most specifications are stored in binary `.doc`, `.docx`, and `.odt` formats (including duplicate formats such as `visulate_public_records.docx` and `.odt`, and overlapping drafts `advertise_properties.doc` vs. `advertise_properties_public.doc`). Any specifications still actively referenced for product behavior should be migrated to version-controlled Markdown under `docs/` to enable diffing, full-text search, and automated dependency indexing.
+2. **Modernizing `vacancy_rate.sql`**:
+   - The script is an Oracle-specific anonymous PL/SQL block using `%type` anchored declarations, legacy comma-join syntax, nested cursor loops (N+1 query pattern), and `DBMS_OUTPUT.PUT_LINE` output without actually computing a numeric vacancy rate.
+   - When migrating reporting to the PostgreSQL backend (`packages/database` / `packages/server`), replace the procedural nested loops with a single set-based SQL query or database view (leveraging `V_ACTIVE_TENANCY_AGREEMENTS` / `RNT_PROPERTY_UNITS` / `RNT_TENANCY_AGREEMENT`) that computes occupied vs. available unit-days directly.
+3. **County Public Records ETL (`brevard_mapping.doc`)**: The documented Windows ODBC / MS Access (`.mdb`) manual workflow represents legacy tooling; modern ingestion pipelines should be containerized and automated using cross-platform database tooling (e.g., Python ETL scripts under `tools/`).

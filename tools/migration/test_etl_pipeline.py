@@ -259,6 +259,17 @@ class TestMigrationPipeline(unittest.TestCase):
         self.assertNotIn("COMMENTS AS DESCRIPTION", la_def["query"])
         self.assertIn("DESCRIPTION", la_def["query"])
 
+    def test_rnt_menu_tabs_query_mobile_cleanup_and_php_mapping(self):
+        """rnt_menu_tabs query must exclude mobi/pc tabs, flatten pc parent to NULL, and map legacy .php hrefs."""
+        tabs_def = next(t for t in self.table_defs if t["target"] == "rnt_menu_tabs")
+        query = tabs_def["query"]
+        self.assertIn("LOWER(TAB_NAME) <> 'mobi'", query)
+        self.assertIn("LOWER(TAB_NAME) <> 'pc'", query)
+        self.assertIn("CASE WHEN LOWER(PARENT_TAB) = 'pc' THEN NULL ELSE PARENT_TAB END", query)
+        self.assertIn("WHEN TAB_HREF IN ('property_details.php'", query)
+        self.assertIn("THEN '/properties'", query)
+        self.assertIn("WHEN TAB_HREF = 'payment_receiveable.php' THEN '/billing'", query)
+
     def test_rnt_pt_rules_query_columns(self):
         """rnt_pt_rules must omit non-existent RULE_ID column and deduplicate composite key."""
         rule_def = next(t for t in self.table_defs if t["target"] == "rnt_pt_rules")

@@ -113,10 +113,49 @@ def build_table_definitions(cfg: MigrationConfig) -> List[Dict[str, Any]]:
                 SELECT 
                     TAB_NAME,
                     TAB_TITLE,
-                    PARENT_TAB,
+                    CASE WHEN LOWER(PARENT_TAB) = 'pc' THEN NULL ELSE PARENT_TAB END AS PARENT_TAB,
                     NVL(DISPLAY_SEQ, 0) AS DISPLAY_SEQ,
-                    TAB_HREF
+                    CASE 
+                        WHEN TAB_HREF IN ('property_home_summary.php', 'property_home_summary-others.php', 'property_home_summary-buyer.php') THEN '/business/summary'
+                        WHEN TAB_HREF = 'dbcontent.php' THEN '/content'
+                        WHEN TAB_HREF = 'property_business_units.php' THEN '/business/units'
+                        WHEN TAB_HREF IN ('property_partners.php', 'property_partners-partner.php', 'property_partners-search.php') THEN '/business/partners'
+                        WHEN TAB_HREF IN ('property_supplier.php', 'property_supplier-supplier.php', 'property_supplier-search.php') THEN '/business/vendors'
+                        WHEN TAB_HREF IN ('property_section8.php', 'property_section8-section8.php', 'property_section8-search.php') THEN '/business/section8'
+                        WHEN TAB_HREF IN ('business_reports.php', 'city_data.php', 'city_data-data.php', 'city_data-description.php') THEN '/business/reports'
+                        WHEN TAB_HREF IN ('property_details.php', 'get_spreadsheet.php', 'save_as_spreadsheet.php') THEN '/properties'
+                        WHEN TAB_HREF = 'visulate_search.php' THEN '/search'
+                        WHEN TAB_HREF = 'property_summary.php' THEN '/properties/summary'
+                        WHEN TAB_HREF = 'property_finance.php' THEN '/properties/finance'
+                        WHEN TAB_HREF IN ('property_estimates.php', 'calc.php') THEN '/properties/estimates'
+                        WHEN TAB_HREF = 'property_sales.php' THEN '/properties/sales'
+                        WHEN TAB_HREF = 'property_expence.php' THEN '/properties/expenses'
+                        WHEN TAB_HREF = 'tenant_tenants.php' THEN '/tenants'
+                        WHEN TAB_HREF IN ('tenant_peoples.php', 'tenant_peoples-people.php', 'tenant_peoples-search.php') THEN '/tenants/people'
+                        WHEN TAB_HREF = 'tenant_agreements.php' THEN '/tenants/agreements'
+                        WHEN TAB_HREF = 'tenant_actions.php' THEN '/tenants/actions'
+                        WHEN TAB_HREF = 'payment_receiveable.php' THEN '/billing'
+                        WHEN TAB_HREF = 'payment_payable.php' THEN '/financials/payables'
+                        WHEN TAB_HREF = 'payment_journal.php' THEN '/financials/journal'
+                        WHEN TAB_HREF = 'payment_ledger.php' THEN '/accounting/trial-balance'
+                        WHEN TAB_HREF = 'payment_accounts.php' THEN '/financials/accounts'
+                        WHEN TAB_HREF = 'payment_rules.php' THEN '/financials/rules'
+                        WHEN TAB_HREF = 'payment_reports.php' THEN '/financials/reports'
+                        WHEN TAB_HREF = 'advertise.php' THEN '/advertise'
+                        WHEN TAB_HREF = 'advertise_properties.php' THEN '/advertise/properties'
+                        WHEN TAB_HREF = 'advertise_agreements.php' THEN '/advertise/agreements'
+                        WHEN TAB_HREF = 'admin_users.php' THEN '/admin/users'
+                        WHEN TAB_HREF = 'admin_assignments.php' THEN '/admin/assignments'
+                        WHEN TAB_HREF = 'admin_business_units.php' THEN '/admin/business-units'
+                        WHEN TAB_HREF = 'admin_messages.php' THEN '/admin/messages'
+                        WHEN TAB_HREF = 'admin_menus.php' THEN '/admin/menus'
+                        ELSE TAB_HREF
+                    END AS TAB_HREF
                 FROM {schema}.RNT_MENU_TABS
+                WHERE LOWER(TAB_NAME) <> 'mobi'
+                  AND LOWER(TAB_NAME) <> 'pc'
+                  AND (PARENT_TAB IS NULL OR LOWER(PARENT_TAB) <> 'mobi')
+                  AND LOWER(TAB_NAME) NOT LIKE 'mobi_%'
                 ORDER BY DISPLAY_SEQ, TAB_NAME
             """,
             "params": {},
@@ -436,10 +475,17 @@ def build_table_definitions(cfg: MigrationConfig) -> List[Dict[str, Any]]:
             "dedup_columns": ["tab_name", "role_id"],
             "query": f"""
                 SELECT 
-                    TAB_NAME,
-                    ROLE_ID
-                FROM {schema}.RNT_MENU_ROLES
-                ORDER BY TAB_NAME, ROLE_ID
+                    mr.TAB_NAME,
+                    mr.ROLE_ID
+                FROM {schema}.RNT_MENU_ROLES mr
+                WHERE mr.TAB_NAME IN (
+                    SELECT TAB_NAME FROM {schema}.RNT_MENU_TABS
+                    WHERE LOWER(TAB_NAME) <> 'mobi'
+                      AND LOWER(TAB_NAME) <> 'pc'
+                      AND (PARENT_TAB IS NULL OR LOWER(PARENT_TAB) <> 'mobi')
+                      AND LOWER(TAB_NAME) NOT LIKE 'mobi_%'
+                )
+                ORDER BY mr.TAB_NAME, mr.ROLE_ID
             """,
             "params": {},
         },
@@ -450,13 +496,20 @@ def build_table_definitions(cfg: MigrationConfig) -> List[Dict[str, Any]]:
             "dedup_columns": ["tab_name", "menu_name"],
             "query": f"""
                 SELECT 
-                    TAB_NAME,
-                    MENU_NAME,
-                    PARENT_TAB,
-                    MENU_TITLE,
-                    NVL(DISPLAY_SEQ, 0) AS DISPLAY_SEQ
-                FROM {schema}.RNT_MENUS
-                ORDER BY TAB_NAME, DISPLAY_SEQ, MENU_NAME
+                    m.TAB_NAME,
+                    m.MENU_NAME,
+                    CASE WHEN LOWER(m.PARENT_TAB) = 'pc' THEN NULL ELSE m.PARENT_TAB END AS PARENT_TAB,
+                    m.MENU_TITLE,
+                    NVL(m.DISPLAY_SEQ, 0) AS DISPLAY_SEQ
+                FROM {schema}.RNT_MENUS m
+                WHERE m.TAB_NAME IN (
+                    SELECT TAB_NAME FROM {schema}.RNT_MENU_TABS
+                    WHERE LOWER(TAB_NAME) <> 'mobi'
+                      AND LOWER(TAB_NAME) <> 'pc'
+                      AND (PARENT_TAB IS NULL OR LOWER(PARENT_TAB) <> 'mobi')
+                      AND LOWER(TAB_NAME) NOT LIKE 'mobi_%'
+                )
+                ORDER BY m.TAB_NAME, m.DISPLAY_SEQ, m.MENU_NAME
             """,
             "params": {},
         },
