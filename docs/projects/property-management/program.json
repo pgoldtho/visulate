@@ -151,23 +151,24 @@
     {
       "id": "wp-06-web-frontend",
       "title": "Responsive Nuxt 3 / Vue 3 / shadcn-vue UI & Management Dashboard",
-      "summary": "Nuxt 3 (Vue 3) / Tailwind CSS / shadcn-vue responsive web dashboard replacing 179 Smarty templates and dynamic Oracle CMS menus with interactive client views.",
+      "summary": "Responsive Nuxt 3 / Vue 3 / shadcn-vue management dashboard featuring 3-tier dynamic navigation (L1 tabs, L2 subtabs, L3 side menus), role persona switching, and business unit hierarchy selector. Primary dependency on WP-03 for core domain APIs; WP-04 (accounting/GL) and WP-05 (AI copilot) are scoped to their specific child views.",
       "designDoc": "docs/projects/property-management/02-designs/02-application-services-tdd.md",
       "specPath": "docs/projects/property-management/02-designs/work-packages/wp-06-web-frontend.md",
       "targetRepo": "visulate",
       "branch": "feat/wp-06-web-frontend",
-      "status": "in_progress",
+      "status": "review",
       "scope": [
         "frontend",
         "ui",
         "vue",
         "nuxt",
         "tailwind",
-        "shadcn-vue"
+        "shadcn-vue",
+        "navigation",
+        "rbac"
       ],
       "dependsOn": [
-        "wp-03-backend-domain-services",
-        "wp-04-accounting-ledger-engine"
+        "wp-03-backend-domain-services"
       ]
     },
     {
@@ -192,6 +193,6 @@
     }
   ],
   "createdAt": "2026-11-25T16:32:03.044Z",
-  "updatedAt": "2026-12-01T18:43:25.635349+00:00",
+  "updatedAt": "2026-12-07T14:00:37.510836+00:00",
   "installGuidePath": "docs/projects/property-management/04-install-guide.md"
 }

@@ -137,6 +137,10 @@ export class MockDatabasePool implements IDatabasePool {
       { tab_name: 'property_business_units', tab_title: 'Business units', parent_tab: 'home', display_seq: 20, tab_href: '/business/units' },
       { tab_name: 'properties', tab_title: 'Properties', parent_tab: null, display_seq: 20, tab_href: '/properties' },
       { tab_name: 'financials', tab_title: 'Financials', parent_tab: null, display_seq: 30, tab_href: '/financials' },
+      { tab_name: 'legacy_prop', tab_title: 'Legacy Property', parent_tab: 'home', display_seq: 30, tab_href: 'property_details.php' },
+      { tab_name: 'legacy_pay', tab_title: 'Legacy Billing', parent_tab: 'home', display_seq: 40, tab_href: 'payment_receiveable.php' },
+      { tab_name: 'mobi', tab_title: 'Mobile Root', parent_tab: null, display_seq: 90, tab_href: null },
+      { tab_name: 'mobi_home', tab_title: 'Mobile Home', parent_tab: 'mobi', display_seq: 91, tab_href: '/mobi' },
     ];
     for (const t of tabs) this.menuTabs.set(t.tab_name, t);
 
@@ -145,6 +149,10 @@ export class MockDatabasePool implements IDatabasePool {
     this.menuRoles.set('property_home_summary:MANAGER', { tab_name: 'property_home_summary', role_id: 2 });
     this.menuRoles.set('property_business_units:MANAGER', { tab_name: 'property_business_units', role_id: 2 });
     this.menuRoles.set('properties:MANAGER', { tab_name: 'properties', role_id: 2 });
+    this.menuRoles.set('legacy_prop:MANAGER', { tab_name: 'legacy_prop', role_id: 2 });
+    this.menuRoles.set('legacy_pay:MANAGER', { tab_name: 'legacy_pay', role_id: 2 });
+    this.menuRoles.set('mobi:MANAGER', { tab_name: 'mobi', role_id: 2 });
+    this.menuRoles.set('mobi_home:MANAGER', { tab_name: 'mobi_home', role_id: 2 });
 
     this.menuRoles.set('home:OWNER', { tab_name: 'home', role_id: 3 });
     this.menuRoles.set('property_home_summary:OWNER', { tab_name: 'property_home_summary', role_id: 3 });
@@ -491,23 +499,39 @@ export class MockDatabasePool implements IDatabasePool {
 
     // 12g. Navigation: SELECT FROM rnt_menu_tabs
     if (trimmed.includes('FROM rnt_menu_tabs')) {
+      const isMobileTab = (t: any) => {
+        const name = (t.tab_name || '').toLowerCase();
+        const parent = (t.parent_tab || '').toLowerCase();
+        return name === 'mobi' || name === 'pc' || parent === 'mobi' || name.startsWith('mobi_');
+      };
+      const cleanTab = (t: any) => ({
+        ...t,
+        parent_tab: t.parent_tab && t.parent_tab.toLowerCase() === 'pc' ? null : t.parent_tab,
+      });
+
       if (trimmed.includes('rnt_menu_roles') && trimmed.includes('UPPER(ur.role_name) = UPPER($1)')) {
         const roleName = params[0]?.toString().toUpperCase();
         const permittedTabs: any[] = [];
         for (const [key, mr] of this.menuRoles.entries()) {
           if (key.endsWith(`:${roleName}`)) {
             const tab = this.menuTabs.get(mr.tab_name);
-            if (tab) permittedTabs.push(tab);
+            if (tab && !isMobileTab(tab)) permittedTabs.push(cleanTab(tab));
           }
         }
         return mockResult<T>(permittedTabs, permittedTabs.length);
       }
       if (trimmed.includes('tab_name = ANY($1)')) {
         const names = params[0] as string[];
-        const matched = names.map((n) => this.menuTabs.get(n)).filter(Boolean);
+        const matched = names
+          .map((n) => this.menuTabs.get(n))
+          .filter(Boolean)
+          .filter((t) => !isMobileTab(t))
+          .map(cleanTab);
         return mockResult<T>(matched, matched.length);
       }
-      const allTabs = Array.from(this.menuTabs.values());
+      const allTabs = Array.from(this.menuTabs.values())
+        .filter((t) => !isMobileTab(t))
+        .map(cleanTab);
       return mockResult<T>(allTabs, allTabs.length);
     }
 

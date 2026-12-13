@@ -6,12 +6,7 @@ export default defineEventHandler(async (event) => {
   const backendUrl = config.apiBackendUrl || 'http://localhost:4004'
   const query = getQuery(event)
 
-  if (!query.businessId) {
-    throw createError({
-      statusCode: 400,
-      statusMessage: 'businessId parameter is required. Please select a portfolio.',
-    })
-  }
+
 
   try {
     const params = new URLSearchParams()

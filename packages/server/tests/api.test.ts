@@ -232,6 +232,21 @@ describe('REST API Endpoints Integration Tests', () => {
     assert.ok(tabNames.includes('home'));
     assert.ok(tabNames.includes('financials'));
     assert.ok(!tabNames.includes('properties')); // MANAGER-only tab
+    assert.ok(!tabNames.includes('mobi')); // Mobile menu must be excluded
+    assert.ok(!tabNames.includes('pc')); // Obsolete PC container must be excluded
+  });
+
+  it('GET /api/v1/navigation/tabs maps legacy .php hrefs to modern routes', async () => {
+    const res = await request(app).get('/api/v1/navigation/tabs?role=MANAGER');
+    assert.strictEqual(res.status, 200);
+    const homeTab = res.body.find((t: any) => t.tabName === 'home');
+    assert.ok(homeTab, 'home tab returned');
+    const legacyProp = homeTab.subtabs.find((s: any) => s.tabName === 'legacy_prop');
+    assert.ok(legacyProp, 'legacy_prop subtab exists');
+    assert.strictEqual(legacyProp.tabHref, '/properties');
+    const legacyPay = homeTab.subtabs.find((s: any) => s.tabName === 'legacy_pay');
+    assert.ok(legacyPay, 'legacy_pay subtab exists');
+    assert.strictEqual(legacyPay.tabHref, '/billing');
   });
 
   it('GET /api/v1/navigation/tree returns role navigation tree with subtabs', async () => {

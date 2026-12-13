@@ -22,3 +22,6 @@ export const useFetch = async (url: any) => {
   const fn = typeof url === 'function' ? url : () => url
   return useAsyncData(String(fn()), () => (globalThis as any).$fetch(fn()))
 }
+
+export const navigateTo = (to: any) => Promise.resolve(to)
+

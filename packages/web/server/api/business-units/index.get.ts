@@ -5,6 +5,7 @@ export interface BusinessUnitDto {
   id: number
   name: string
   code: string
+  parentBusinessId?: number | null
   propertyCount: number
   city?: string
   state?: string
@@ -27,6 +28,7 @@ export default defineEventHandler(async () => {
       id: Number(bu.businessId),
       name: bu.businessName,
       code: (bu.businessName || 'BU').split(/\s+/).map((w: string) => w[0]).join('').slice(0, 4).toUpperCase(),
+      parentBusinessId: bu.parentBusinessId != null ? Number(bu.parentBusinessId) : null,
       propertyCount: Number(bu.propertyCount || 0),
       city: bu.city || undefined,
       state: bu.state || undefined,

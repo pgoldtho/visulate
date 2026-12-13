@@ -12,6 +12,7 @@ import {
   RoleNavigationTree,
   UserRole,
 } from './navigation.types';
+import { resolveModernRoute } from './route-mapper';
 
 export class NavigationService {
   constructor(private pool: IDatabasePool) {}
@@ -46,7 +47,7 @@ export class NavigationService {
         SELECT DISTINCT
           t.tab_name,
           t.tab_title,
-          t.parent_tab,
+          CASE WHEN LOWER(t.parent_tab) = 'pc' THEN NULL ELSE t.parent_tab END AS parent_tab,
           t.display_seq,
           t.tab_href,
           t.created_at,
@@ -55,6 +56,10 @@ export class NavigationService {
         JOIN rnt_menu_roles mr ON t.tab_name = mr.tab_name
         JOIN rnt_user_roles ur ON mr.role_id = ur.role_id
         WHERE UPPER(ur.role_name) = UPPER($1)
+          AND LOWER(t.tab_name) <> 'mobi'
+          AND LOWER(t.tab_name) <> 'pc'
+          AND (t.parent_tab IS NULL OR LOWER(t.parent_tab) <> 'mobi')
+          AND LOWER(t.tab_name) NOT LIKE 'mobi_%'
         ORDER BY t.display_seq ASC, t.tab_title ASC;
       `;
       params.push(roleName.trim());
@@ -63,12 +68,16 @@ export class NavigationService {
         SELECT
           t.tab_name,
           t.tab_title,
-          t.parent_tab,
+          CASE WHEN LOWER(t.parent_tab) = 'pc' THEN NULL ELSE t.parent_tab END AS parent_tab,
           t.display_seq,
           t.tab_href,
           t.created_at,
           t.updated_at
         FROM rnt_menu_tabs t
+        WHERE LOWER(t.tab_name) <> 'mobi'
+          AND LOWER(t.tab_name) <> 'pc'
+          AND (t.parent_tab IS NULL OR LOWER(t.parent_tab) <> 'mobi')
+          AND LOWER(t.tab_name) NOT LIKE 'mobi_%'
         ORDER BY t.display_seq ASC, t.tab_title ASC;
       `;
     }
@@ -79,7 +88,7 @@ export class NavigationService {
       tabTitle: r.tab_title,
       parentTab: r.parent_tab || null,
       displaySeq: Number(r.display_seq || 0),
-      tabHref: r.tab_href || null,
+      tabHref: resolveModernRoute(r.tab_href),
       subtabs: [],
       createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
       updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
@@ -97,9 +106,13 @@ export class NavigationService {
 
       if (missingParentNames.length > 0) {
         const parentSql = `
-          SELECT tab_name, tab_title, parent_tab, display_seq, tab_href, created_at, updated_at
+          SELECT tab_name, tab_title,
+                 CASE WHEN LOWER(parent_tab) = 'pc' THEN NULL ELSE parent_tab END AS parent_tab,
+                 display_seq, tab_href, created_at, updated_at
           FROM rnt_menu_tabs
           WHERE tab_name = ANY($1)
+            AND LOWER(tab_name) <> 'mobi'
+            AND LOWER(tab_name) <> 'pc'
           ORDER BY display_seq ASC;
         `;
         const { rows: parentRows } = await this.pool.query(parentSql, [missingParentNames]);
@@ -109,7 +122,7 @@ export class NavigationService {
             tabTitle: r.tab_title,
             parentTab: r.parent_tab || null,
             displaySeq: Number(r.display_seq || 0),
-            tabHref: r.tab_href || null,
+            tabHref: resolveModernRoute(r.tab_href),
             subtabs: [],
             createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
             updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
@@ -198,7 +211,7 @@ export class NavigationService {
           tabName: l.tab_name,
           menuName: l.menu_name,
           linkTitle: l.link_title,
-          linkUrl: l.link_url,
+          linkUrl: resolveModernRoute(l.link_url),
           displaySeq: Number(l.display_seq || 0),
           createdAt: l.created_at ? new Date(l.created_at).toISOString() : undefined,
           updatedAt: l.updated_at ? new Date(l.updated_at).toISOString() : undefined,

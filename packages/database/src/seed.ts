@@ -180,7 +180,12 @@ export async function runSeed(dryRun: boolean = false): Promise<void> {
     console.log(`[seed] Synchronized ${rolesSynchronized} canonical user roles.`);
 
     // 2. Seed navigation menu tabs and role access mappings
-    console.log('[seed] Synchronizing navigation menu hierarchy and role permissions...');
+    console.log('[seed] Cleaning obsolete mobile menus and synchronizing navigation hierarchy...');
+    await client.query(`
+      DELETE FROM rnt_menu_tabs WHERE LOWER(tab_name) = 'mobi' OR LOWER(parent_tab) = 'mobi' OR LOWER(tab_name) LIKE 'mobi_%';
+      UPDATE rnt_menu_tabs SET parent_tab = NULL WHERE LOWER(parent_tab) = 'pc';
+      DELETE FROM rnt_menu_tabs WHERE LOWER(tab_name) = 'pc';
+    `);
     const sortedTabs = [...navMenus].sort((a, b) => {
       if (!a.parent_tab && b.parent_tab) return -1;
       if (a.parent_tab && !b.parent_tab) return 1;

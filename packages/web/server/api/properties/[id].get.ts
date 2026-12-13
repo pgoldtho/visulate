@@ -52,6 +52,7 @@ export default defineEventHandler(async (event) => {
 
     return {
       propertyId: Number(prop.propertyId),
+      businessUnitId: Number(prop.businessId || 0),
       propertyName: prop.name || prop.address1,
       address: prop.address2 ? `${prop.address1}, ${prop.address2}` : prop.address1,
       city: prop.city || '',
