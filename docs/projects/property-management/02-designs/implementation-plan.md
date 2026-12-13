@@ -44,7 +44,7 @@ Automated Financial Reconciliation       Document OCR, Payments & Yardi   Nuxt 3
 | `wp-03-backend-domain-services` | Core Property, Tenancy & Contact Backend Services | `feat/wp-03-backend-domain-services` | `wp-01-schema` | [`work-packages/wp-03-backend-domain-services.md`](work-packages/wp-03-backend-domain-services.md) | Ready |
 | `wp-04-accounting-ledger-engine` | General Ledger, Billing & Double-Entry Accounting Service | `feat/wp-04-accounting-ledger-engine` | `wp-01-schema`, `wp-03-backend-domain-services` | [`work-packages/wp-04-accounting-ledger-engine.md`](work-packages/wp-04-accounting-ledger-engine.md) | Ready |
 | `wp-05-ai-intake-copilot` | Document OCR, Smart Payment Allocation & Natural Language Copilot | `feat/wp-05-ai-intake-copilot` | `wp-03-backend-domain-services`, `wp-04-accounting-ledger-engine` | [`work-packages/wp-05-ai-intake-copilot.md`](work-packages/wp-05-ai-intake-copilot.md) | Ready |
-| `wp-06-web-frontend` | Responsive Nuxt 3 / Vue 3 / shadcn-vue UI & Management Dashboard | `feat/wp-06-web-frontend` | `wp-03-backend-domain-services`, `wp-04-accounting-ledger-engine` | [`work-packages/wp-06-web-frontend.md`](work-packages/wp-06-web-frontend.md) | Ready |
+| `wp-06-web-frontend` | Responsive Nuxt 3 / Vue 3 / shadcn-vue UI & Management Dashboard | `feat/wp-06-web-frontend` | `wp-03-backend-domain-services` *(Primary; WP-04/WP-05 scoped to child views)* | [`work-packages/wp-06-web-frontend.md`](work-packages/wp-06-web-frontend.md) | In Progress |
 | `wp-07-verification-reconciliation` | End-to-End Financial Integrity & Data Reconciliation Suite | `feat/wp-07-verification-reconciliation` | `wp-02-data-migration`, `wp-04-accounting-ledger-engine` | [`work-packages/wp-07-verification-reconciliation.md`](work-packages/wp-07-verification-reconciliation.md) | Ready |
 
 ---
@@ -244,32 +244,36 @@ Build the embedded AI capabilities specified in Section 3.4 of the SOW:
 - **Suggested Branch**: `feat/wp-06-web-frontend`
 - **Design Document**: `docs/projects/property-management/02-designs/02-application-services-tdd.md`
 - **Standalone Spec**: `docs/projects/property-management/02-designs/work-packages/wp-06-web-frontend.md`
-- **Dependencies**: `["wp-03-backend-domain-services", "wp-04-accounting-ledger-engine"]`
-- **Scope Tags**: `["frontend", "ui", "vue", "nuxt", "tailwind", "shadcn-vue"]`
+- **Dependencies**: `['wp-03-backend-domain-services']` *(Primary dependency for core domain APIs, business units, and 3-tier dynamic navigation; WP-04 accounting/ledger and WP-05 AI copilot are scoped to their specific child views without blocking core frontend development)*
+- **Scope Tags**: `['frontend', 'ui', 'vue', 'nuxt', 'tailwind', 'shadcn-vue', 'navigation', 'rbac']`
 
 #### Goal
-Build the modern, responsive web application in **Nuxt 3** (Vue 3, `<script setup lang="ts">`) with Tailwind CSS and shadcn-vue, replacing all legacy Smarty templates (`code/php/templates/`) and dynamic Oracle CMS menu tables (`RNT_MENUS*`) with typed, reactive, modular component screens and embedded AI assistants.
+Build the modern, responsive web application in **Nuxt 3** (Vue 3, `<script setup lang="ts">`) with Tailwind CSS and shadcn-vue, replacing all legacy Smarty templates (`code/php/templates/`) and Oracle database-driven menus (`RNT_MENUS*`) with a typed, reactive, modular component architecture featuring 3-tier dynamic navigation (L1 tabs, L2 subtabs, L3 side menus), runtime role persona switching (RBAC), and global business unit / portfolio hierarchy selection.
 
 #### Source Context
 - Legacy templates: 179 Smarty `.tpl` files in `code/php/templates/`.
-- Dynamic menus in Oracle `RNT_MENUS` replaced with modern static layout, Pinia state, and RBAC navigation.
+- Dynamic menus in Oracle `RNT_MENU_TABS`, `RNT_MENU_ROLES`, `RNT_MENUS`, `RNT_MENU_PAGES`, and `RNT_MENU_LINKS` surfaced via backend `NavigationService` (`/api/v1/navigation/*`) and hydrated into reactive client navigation.
+- **Decoupled Dependency Model**: Core app shell, 3-tier navigation system, role switcher, portfolio hierarchy switcher, and property/tenant screens depend strictly on WP-03. Child views for Billing/AP (`/billing`), GL Trial Balance (`/accounting/trial-balance`), and AI Copilot (`/ai-assistant`, copilot modals) integrate with WP-04 and WP-05 respectively as scoped, non-blocking extensions.
 
-#### Exact Target Files to Create
+#### Exact Target Files to Create / Enhance
 1. `packages/web/nuxt.config.ts`: Nuxt 3 configuration enabling Tailwind CSS, Pinia, shadcn-vue aliases, and runtime API proxies.
-2. `packages/web/layouts/default.vue`: Core application layout with responsive navigation sidebar and business unit context switcher.
-3. `packages/web/pages/properties/index.vue`: Property list grid/table view with occupancy status badges and PostGIS map toggle.
-4. `packages/web/pages/properties/[id].vue`: Property detail view with unit matrix, lease rollups, and financial metrics.
-5. `packages/web/pages/billing/index.vue`: Rent roll batch generator, AR aging summary cards, and invoice allocation table.
-6. `packages/web/pages/accounting/trial-balance.vue`: Interactive General Ledger trial balance with debit/credit balance verification.
-7. `packages/web/components/ai/TransactionCopilotModal.vue`: Modal dialog powered by shadcn-vue for natural language rent/expense logging.
-8. `packages/web/components/ai/BillIntakeDropzone.vue`: Drag-and-drop OCR bill intake with structured field review form.
-9. `packages/web/stores/copilot.ts`: Pinia store for copilot transactions and parsing state.
-10. `packages/web/tests/frontend.spec.ts`: Vitest UI component test suite with `@vue/test-utils`.
+2. `packages/web/layouts/default.vue`: Core application layout with portfolio hierarchy switcher, role persona switcher, 3-tier dynamic navigation integration, and copilot launcher.
+3. `packages/web/stores/navigation.ts`: Pinia store for active role personas, L1 tabs, L2 subtabs, and L3 contextual menus.
+4. `packages/web/stores/properties.ts`: Pinia store for business units, portfolio hierarchy filtering, and reactive entity caches.
+5. `packages/web/pages/properties/index.vue`: Property list grid/table view with occupancy status badges and PostGIS map toggle.
+6. `packages/web/pages/properties/[id].vue`: Property detail view with unit matrix, lease rollups, and financial metrics.
+7. `packages/web/pages/billing/index.vue`: (WP-04 scoped child view) Rent roll batch generator, AR aging summary cards, and invoice allocation table.
+8. `packages/web/pages/accounting/trial-balance.vue`: (WP-04 scoped child view) Interactive General Ledger trial balance with debit/credit balance verification.
+9. `packages/web/pages/ai-assistant.vue` & `components/ai/`: (WP-05 scoped child view) Drag-and-drop OCR bill intake and natural language copilot modals.
+10. `packages/web/server/api/v1/navigation/*`: Nitro server routes proxying navigation tabs, roles, tree, and menus.
+11. `packages/web/tests/frontend.spec.ts`: Vitest UI component test suite with `@vue/test-utils`.
 
 #### Acceptance Criteria & Verification Commands
 - [ ] Nuxt 3 production build completes cleanly.
 - [ ] Type checks pass with zero Vue SFC compilation errors (`npx nuxi typecheck`).
-- [ ] Responsive navigation functions seamlessly on mobile and desktop without server roundtrips.
+- [ ] 3-tier dynamic navigation renders role-appropriate L1 tabs, L2 subtabs, and L3 menus seamlessly without full-page reloads.
+- [ ] Role persona switching dynamically re-renders permitted navigation routes.
+- [ ] Business unit portfolio switcher correctly scopes property and unit metrics across child components.
 - [ ] Automated verification command:
   ```bash
   npm --prefix packages/web run build && npm --prefix packages/web test

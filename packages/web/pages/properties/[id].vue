@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useAsyncData } from '#imports'
+import { usePropertiesStore } from '@/stores/properties'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -25,10 +26,15 @@ import {
 } from 'lucide-vue-next'
 
 const route = useRoute()
-const propertyId = route.params.id
+const propertiesStore = usePropertiesStore()
+const propertyId = computed(() => {
+  const id = route.params.id
+  return Array.isArray(id) ? id[0] : id
+})
 
 export interface PropertyDetail {
   propertyId: number
+  businessUnitId?: number
   propertyName: string
   address: string
   city: string
@@ -63,9 +69,27 @@ export interface PropertyDetail {
 const activeTab = ref<'units' | 'financials' | 'maintenance' | 'location'>('units')
 
 const { data: property, pending, error } = await useAsyncData<PropertyDetail>(
-  `property-detail-${propertyId}`,
-  () => $fetch(`/api/properties/${propertyId}`)
+  () => `property-detail-${propertyId.value}`,
+  () => $fetch(`/api/properties/${propertyId.value}`),
+  { watch: [propertyId] }
 )
+
+watch(propertyId, (newId) => {
+  if (newId) {
+    propertiesStore.setSelectedPropertyId(Number(newId))
+  }
+}, { immediate: true })
+
+watch(property, (newProp) => {
+  if (newProp?.businessUnitId) {
+    if (!propertiesStore.selectedBusinessUnitId) {
+      propertiesStore.selectedBusinessUnitId = newProp.businessUnitId
+    }
+    if (propertiesStore.properties.length === 0) {
+      propertiesStore.fetchProperties(newProp.businessUnitId)
+    }
+  }
+}, { immediate: true })
 </script>
 
 <template>

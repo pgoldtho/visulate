@@ -29,12 +29,14 @@ function runSchemaValidationTests(): void {
   const migration004Path = path.join(migrationsDir, '004_accounting_optimizations.sql');
   const migration005Path = path.join(migrationsDir, '005_navigation_menus.sql');
   const migration006Path = path.join(migrationsDir, '006_business_units_schema_cleanup.sql');
+  const migration007Path = path.join(migrationsDir, '007_navigation_cleanup.sql');
   assert(fs.existsSync(migration001Path), '001_initial_schema.sql exists');
   assert(fs.existsSync(migration002Path), '002_views.sql exists');
   assert(fs.existsSync(migration003Path), '003_ar_ap_amount_check.sql exists');
   assert(fs.existsSync(migration004Path), '004_accounting_optimizations.sql exists');
   assert(fs.existsSync(migration005Path), '005_navigation_menus.sql exists');
   assert(fs.existsSync(migration006Path), '006_business_units_schema_cleanup.sql exists');
+  assert(fs.existsSync(migration007Path), '007_navigation_cleanup.sql exists');
 
   const sql001 = fs.readFileSync(migration001Path, 'utf-8');
   const sql002 = fs.readFileSync(migration002Path, 'utf-8');
@@ -42,6 +44,7 @@ function runSchemaValidationTests(): void {
   const sql004 = fs.readFileSync(migration004Path, 'utf-8');
   const sql005 = fs.readFileSync(migration005Path, 'utf-8');
   const sql006 = fs.readFileSync(migration006Path, 'utf-8');
+  const sql007 = fs.readFileSync(migration007Path, 'utf-8');
 
   // Test 2: Check required extensions
   assert(sql001.includes('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"'), 'Extensions: uuid-ossp defined');
@@ -159,6 +162,13 @@ function runSchemaValidationTests(): void {
   assert(sql006.includes('DROP COLUMN IF EXISTS address1'), 'Migration 006: redundant address1 dropped');
   assert(sql006.includes('CREATE OR REPLACE VIEW v_business_units_hierarchy'), 'Migration 006: v_business_units_hierarchy refreshed');
   assert(sql006.includes('UPDATE rnt_business_units child'), 'Migration 006: hierarchy parent_business_id backfill defined');
+
+  // Test 12b: Navigation cleanup and mobile menu removal in migration 007
+  assert(sql007.includes("DELETE FROM rnt_menu_tabs \nWHERE LOWER(tab_name) = 'mobi'"), 'Migration 007: legacy mobi tabs deleted');
+  assert(sql007.includes("UPDATE rnt_menu_tabs \nSET parent_tab = NULL \nWHERE LOWER(parent_tab) = 'pc'"), 'Migration 007: pc parent tabs flattened to NULL');
+  assert(sql007.includes("DELETE FROM rnt_menu_tabs \nWHERE LOWER(tab_name) = 'pc'"), 'Migration 007: obsolete pc tab deleted');
+  assert(sql007.includes("UPDATE rnt_menu_tabs SET tab_href = '/properties'"), 'Migration 007: legacy .php paths mapped to /properties');
+  assert(sql007.includes("UPDATE rnt_menu_tabs SET tab_href = '/billing'"), 'Migration 007: legacy .php paths mapped to /billing');
 
   // Test 13: Verify JSON fixtures parse properly
   const accountsFixture = path.join(seedsDir, 'default_accounts.json');

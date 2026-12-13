@@ -232,6 +232,21 @@ describe('REST API Endpoints Integration Tests', () => {
     assert.ok(tabNames.includes('home'));
     assert.ok(tabNames.includes('financials'));
     assert.ok(!tabNames.includes('properties')); // MANAGER-only tab
+    assert.ok(!tabNames.includes('mobi')); // Mobile menu must be excluded
+    assert.ok(!tabNames.includes('pc')); // Obsolete PC container must be excluded
+  });
+
+  it('GET /api/v1/navigation/tabs maps legacy .php hrefs to modern routes', async () => {
+    const res = await request(app).get('/api/v1/navigation/tabs?role=MANAGER');
+    assert.strictEqual(res.status, 200);
+    const homeTab = res.body.find((t: any) => t.tabName === 'home');
+    assert.ok(homeTab, 'home tab returned');
+    const legacyProp = homeTab.subtabs.find((s: any) => s.tabName === 'legacy_prop');
+    assert.ok(legacyProp, 'legacy_prop subtab exists');
+    assert.strictEqual(legacyProp.tabHref, '/properties');
+    const legacyPay = homeTab.subtabs.find((s: any) => s.tabName === 'legacy_pay');
+    assert.ok(legacyPay, 'legacy_pay subtab exists');
+    assert.strictEqual(legacyPay.tabHref, '/billing');
   });
 
   it('GET /api/v1/navigation/tree returns role navigation tree with subtabs', async () => {
@@ -258,5 +273,73 @@ describe('REST API Endpoints Integration Tests', () => {
     assert.ok(Array.isArray(menu.links));
     assert.strictEqual(menu.links.length, 1);
     assert.strictEqual(menu.links[0].linkTitle, 'External Report');
+  });
+
+  it('GET /api/v1/navigation/menus/:tabName falls back from L2 tab to parent L1 contextual menus', async () => {
+    const res = await request(app).get('/api/v1/navigation/menus/property_home_summary');
+    assert.strictEqual(res.status, 200);
+    assert.ok(Array.isArray(res.body));
+    assert.strictEqual(res.body.length, 1);
+    assert.strictEqual(res.body[0].tabName, 'home');
+    assert.strictEqual(res.body[0].menuName, 'overview');
+    assert.strictEqual(res.body[0].pages.length, 1);
+    assert.strictEqual(res.body[0].links.length, 1);
+  });
+
+  it('GET /api/v1/navigation/tabs disambiguates visulate_search and public routes from /properties', async () => {
+    pool.menuTabs.set('visulate_search', {
+      tab_name: 'visulate_search',
+      tab_title: 'Florida',
+      parent_tab: null,
+      display_seq: 1,
+      tab_href: '/properties',
+    });
+    pool.menuRoles.set('visulate_search:MANAGER', { tab_name: 'visulate_search', role_id: 2 });
+
+    const res = await request(app).get('/api/v1/navigation/tabs?role=MANAGER');
+    assert.strictEqual(res.status, 200);
+    const floridaTab = res.body.find((t: any) => t.tabName === 'visulate_search');
+    assert.ok(floridaTab, 'visulate_search tab returned');
+    assert.strictEqual(floridaTab.tabHref, '/search');
+  });
+
+  it('GET /api/v1/navigation/menus/:tabName resolves pages and links for parent_tab-matched menus', async () => {
+    pool.menus.set('fl_cities:counties', {
+      tab_name: 'fl_cities',
+      menu_name: 'counties',
+      parent_tab: 'public',
+      menu_title: 'Florida Counties',
+      display_seq: 10,
+    });
+    pool.menuPages.set('fl_cities:counties:brevard:1', {
+      tab_name: 'fl_cities',
+      menu_name: 'counties',
+      page_name: 'brevard',
+      sub_page: '1',
+      page_title: 'Brevard County',
+      display_seq: 10,
+      header_content: '<h1>Brevard</h1>',
+      body_content: '<p>Space Coast</p>',
+    });
+    pool.menuPages.set('fl_cities:counties:brevard:2', {
+      tab_name: 'fl_cities',
+      menu_name: 'counties',
+      page_name: 'brevard',
+      sub_page: '2',
+      page_title: 'Brevard County - Market',
+      display_seq: 20,
+      header_content: '<h1>Brevard Market</h1>',
+      body_content: '<p>Trends</p>',
+    });
+
+    const res = await request(app).get('/api/v1/navigation/menus/public');
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.body.length, 1);
+    assert.strictEqual(res.body[0].menuName, 'counties');
+    // Pages must be populated (even though matched by parent_tab='public' while page has tab_name='fl_cities')
+    // and deduplicated per page_name keeping lowest display_seq
+    assert.strictEqual(res.body[0].pages.length, 1);
+    assert.strictEqual(res.body[0].pages[0].pageName, 'brevard');
+    assert.strictEqual(res.body[0].pages[0].subPage, '1');
   });
 });

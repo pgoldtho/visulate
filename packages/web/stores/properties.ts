@@ -21,6 +21,7 @@ export interface BusinessUnit {
   id: number
   name: string
   code: string
+  parentBusinessId?: number | null
   propertyCount?: number
   city?: string
   state?: string
@@ -29,6 +30,7 @@ export interface BusinessUnit {
 export const usePropertiesStore = defineStore('properties', {
   state: () => ({
     selectedBusinessUnitId: null as number | null,
+    selectedPropertyId: null as number | null,
     businessUnits: [] as BusinessUnit[],
     properties: [] as PropertySummary[],
     isLoading: false,
@@ -40,6 +42,61 @@ export const usePropertiesStore = defineStore('properties', {
   getters: {
     selectedBusinessUnit(state): BusinessUnit | undefined {
       return state.businessUnits.find(bu => bu.id === state.selectedBusinessUnitId)
+    },
+
+    selectedProperty(state): PropertySummary | undefined {
+      return state.properties.find(p => p.propertyId === state.selectedPropertyId)
+    },
+
+    descendantBusinessUnitIds(state): number[] {
+      if (!state.selectedBusinessUnitId) return []
+      const ids = [state.selectedBusinessUnitId]
+      const addChildren = (parentId: number) => {
+        const children = state.businessUnits.filter(bu => bu.parentBusinessId === parentId)
+        for (const child of children) {
+          if (!ids.includes(child.id)) {
+            ids.push(child.id)
+            addChildren(child.id)
+          }
+        }
+      }
+      addChildren(state.selectedBusinessUnitId)
+      return ids
+    },
+
+    sidebarProperties(state): PropertySummary[] {
+      if (!state.selectedBusinessUnitId) return state.properties
+      const accessibleIds = this.descendantBusinessUnitIds
+      return state.properties.filter(p =>
+        p.businessUnitId === state.selectedBusinessUnitId || accessibleIds.includes(p.businessUnitId)
+      )
+    },
+
+    sidebarPropertiesGrouped(state): Array<{ businessUnitId: number; businessUnitName: string; properties: PropertySummary[] }> {
+      const list = this.sidebarProperties
+      if (list.length === 0) return []
+
+      const map = new Map<number, PropertySummary[]>()
+      for (const p of list) {
+        const buId = p.businessUnitId || state.selectedBusinessUnitId || 0
+        const existing = map.get(buId) || []
+        existing.push(p)
+        map.set(buId, existing)
+      }
+
+      const result: Array<{ businessUnitId: number; businessUnitName: string; properties: PropertySummary[] }> = []
+      for (const [buId, props] of map.entries()) {
+        const bu = state.businessUnits.find(b => b.id === buId)
+        const name = bu ? bu.name : `Portfolio #${buId}`
+        const sorted = [...props].sort((a, b) => (a.propertyName || a.address).localeCompare(b.propertyName || b.address))
+        result.push({
+          businessUnitId: buId,
+          businessUnitName: name,
+          properties: sorted,
+        })
+      }
+      result.sort((a, b) => a.businessUnitName.localeCompare(b.businessUnitName))
+      return result
     },
 
     filteredProperties(state): PropertySummary[] {
@@ -71,8 +128,18 @@ export const usePropertiesStore = defineStore('properties', {
   },
 
   actions: {
+    setSelectedPropertyId(id: number | null) {
+      this.selectedPropertyId = id
+    },
+
     setBusinessUnit(id: number | null) {
       this.selectedBusinessUnitId = id
+      if (this.selectedPropertyId) {
+        const exists = this.properties.some(p => p.propertyId === this.selectedPropertyId && (p.businessUnitId === id || this.descendantBusinessUnitIds.includes(p.businessUnitId)))
+        if (!exists) {
+          this.selectedPropertyId = null
+        }
+      }
     },
 
     setSearchQuery(query: string) {
@@ -90,6 +157,9 @@ export const usePropertiesStore = defineStore('properties', {
             this.selectedBusinessUnitId = this.businessUnits[0].id
           }
         }
+        if (this.selectedBusinessUnitId) {
+          await this.fetchProperties(this.selectedBusinessUnitId)
+        }
       } catch (err: any) {
         console.error('[stores/properties] Failed to fetch business units:', err)
       } finally {
@@ -99,17 +169,25 @@ export const usePropertiesStore = defineStore('properties', {
 
     async fetchProperties(businessId?: number) {
       const buId = businessId !== undefined ? businessId : this.selectedBusinessUnitId
-      if (!buId) {
-        this.properties = []
-        return
-      }
       this.isLoading = true
       this.error = null
       try {
-        const data = await $fetch<PropertySummary[]>('/api/properties', {
-          params: { businessId: buId },
-        })
+        const params: Record<string, any> = { limit: 200 }
+        // If a parent portfolio BU has descendant child BUs, fetch across all BUs so
+        // sidebarProperties / sidebarPropertiesGrouped can display child-BU properties.
+        const hasChildUnits =
+          buId !== null &&
+          buId !== undefined &&
+          this.businessUnits.some(bu => bu.parentBusinessId === buId)
+
+        if (buId && !hasChildUnits) {
+          params.businessId = buId
+        }
+        const data = await $fetch<PropertySummary[]>('/api/properties', { params })
         this.properties = data || []
+        if (this.selectedPropertyId && !this.properties.some(p => p.propertyId === this.selectedPropertyId)) {
+          this.selectedPropertyId = null
+        }
       } catch (err: any) {
         this.error = err?.data?.statusMessage || err?.message || 'Failed to fetch properties'
         this.properties = []
