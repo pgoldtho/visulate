@@ -12,7 +12,7 @@ import {
   RoleNavigationTree,
   UserRole,
 } from './navigation.types';
-import { resolveModernRoute } from './route-mapper';
+import { resolveModernRoute, resolveTabRoute } from './route-mapper';
 
 export class NavigationService {
   constructor(private pool: IDatabasePool) {}
@@ -88,7 +88,7 @@ export class NavigationService {
       tabTitle: r.tab_title,
       parentTab: r.parent_tab || null,
       displaySeq: Number(r.display_seq || 0),
-      tabHref: resolveModernRoute(r.tab_href),
+      tabHref: resolveTabRoute(r.tab_name, r.tab_href, r.parent_tab || null),
       subtabs: [],
       createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
       updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
@@ -122,7 +122,7 @@ export class NavigationService {
             tabTitle: r.tab_title,
             parentTab: r.parent_tab || null,
             displaySeq: Number(r.display_seq || 0),
-            tabHref: resolveModernRoute(r.tab_href),
+            tabHref: resolveTabRoute(r.tab_name, r.tab_href, r.parent_tab || null),
             subtabs: [],
             createdAt: r.created_at ? new Date(r.created_at).toISOString() : undefined,
             updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined,
@@ -158,45 +158,87 @@ export class NavigationService {
 
   /**
    * Retrieves Level 3 contextual side navigation menus, pages, and links within a tab.
+   * Supports case-insensitive lookup, parent_tab fallback (when menus are anchored on the
+   * L1 tab rather than the L2 subtab), and deduplication of multi-subpage CMS entries.
    */
-  async getMenusForTab(tabName: string): Promise<MenuSection[]> {
+  async getMenusForTab(tabName: string, parentTab?: string): Promise<MenuSection[]> {
     if (!tabName) throw new ValidationError('tabName is required');
 
-    // 1. Fetch menus
+    // 1. Fetch menus for requested tab (exact tab_name or parent_tab match, case-insensitive)
     const menuSql = `
       SELECT tab_name, menu_name, parent_tab, menu_title, display_seq, created_at, updated_at
       FROM rnt_menus
-      WHERE tab_name = $1 OR parent_tab = $1
+      WHERE LOWER(tab_name) = LOWER($1) OR LOWER(parent_tab) = LOWER($1)
       ORDER BY display_seq ASC, menu_title ASC;
     `;
-    const { rows: menuRows } = await this.pool.query(menuSql, [tabName]);
+    let { rows: menuRows } = await this.pool.query(menuSql, [tabName]);
 
-    // 2. Fetch pages for this tab
+    // 1b. If no menus are defined on the L2 tab directly, fall back to its parent L1 tab
+    if (menuRows.length === 0) {
+      let fallbackParent = parentTab && parentTab.trim() ? parentTab.trim() : null;
+      if (!fallbackParent) {
+        const parentLookupSql = `
+          SELECT CASE WHEN LOWER(parent_tab) = 'pc' THEN NULL ELSE parent_tab END AS parent_tab
+          FROM rnt_menu_tabs
+          WHERE LOWER(tab_name) = LOWER($1)
+          LIMIT 1;
+        `;
+        const { rows: tabRows } = await this.pool.query(parentLookupSql, [tabName]);
+        fallbackParent = tabRows[0]?.parent_tab || null;
+      }
+
+      if (fallbackParent && fallbackParent.toLowerCase() !== tabName.toLowerCase()) {
+        const fallbackRes = await this.pool.query(menuSql, [fallbackParent]);
+        menuRows = fallbackRes.rows;
+      }
+    }
+
+    if (menuRows.length === 0) {
+      return [];
+    }
+
+    // Collect distinct tab_name keys present in matched menu rows so pages/links always resolve
+    const matchedTabNamesLower = Array.from(
+      new Set(menuRows.map((m: any) => String(m.tab_name).toLowerCase()))
+    );
+
+    // 2. Fetch pages for all matched menu tab names
     const pageSql = `
       SELECT tab_name, menu_name, page_name, sub_page, page_title, display_seq
       FROM rnt_menu_pages
-      WHERE tab_name = $1
+      WHERE LOWER(tab_name) = ANY($1)
       ORDER BY display_seq ASC, page_title ASC;
     `;
-    const { rows: pageRows } = await this.pool.query(pageSql, [tabName]);
+    const { rows: pageRows } = await this.pool.query(pageSql, [matchedTabNamesLower]);
 
-    // 3. Fetch links for this tab
+    // 3. Fetch links for all matched menu tab names
     const linkSql = `
       SELECT tab_name, menu_name, link_title, link_url, display_seq, created_at, updated_at
       FROM rnt_menu_links
-      WHERE tab_name = $1
+      WHERE LOWER(tab_name) = ANY($1)
       ORDER BY display_seq ASC, link_title ASC;
     `;
-    const { rows: linkRows } = await this.pool.query(linkSql, [tabName]);
+    const { rows: linkRows } = await this.pool.query(linkSql, [matchedTabNamesLower]);
 
-    return menuRows.map((m: any) => ({
-      tabName: m.tab_name,
-      menuName: m.menu_name,
-      parentTab: m.parent_tab || null,
-      menuTitle: m.menu_title,
-      displaySeq: Number(m.display_seq || 0),
-      pages: pageRows
-        .filter((p: any) => p.menu_name === m.menu_name)
+    return menuRows.map((m: any) => {
+      const mTabLower = String(m.tab_name).toLowerCase();
+      const mMenuLower = String(m.menu_name).toLowerCase();
+
+      // Deduplicate multi-subpage CMS entries per (menu_name, page_name), keeping lowest display_seq
+      // (matches legacy PHP RNTMenu::getTreeMenuL3 row_number() over partition)
+      const seenPages = new Set<string>();
+      const pages = pageRows
+        .filter(
+          (p: any) =>
+            String(p.tab_name).toLowerCase() === mTabLower &&
+            String(p.menu_name).toLowerCase() === mMenuLower
+        )
+        .filter((p: any) => {
+          const key = String(p.page_name).toLowerCase();
+          if (seenPages.has(key)) return false;
+          seenPages.add(key);
+          return true;
+        })
         .map((p: any) => ({
           tabName: p.tab_name,
           menuName: p.menu_name,
@@ -204,9 +246,14 @@ export class NavigationService {
           subPage: p.sub_page,
           pageTitle: p.page_title,
           displaySeq: Number(p.display_seq || 0),
-        })),
-      links: linkRows
-        .filter((l: any) => l.menu_name === m.menu_name)
+        }));
+
+      const links = linkRows
+        .filter(
+          (l: any) =>
+            String(l.tab_name).toLowerCase() === mTabLower &&
+            String(l.menu_name).toLowerCase() === mMenuLower
+        )
         .map((l: any) => ({
           tabName: l.tab_name,
           menuName: l.menu_name,
@@ -215,10 +262,20 @@ export class NavigationService {
           displaySeq: Number(l.display_seq || 0),
           createdAt: l.created_at ? new Date(l.created_at).toISOString() : undefined,
           updatedAt: l.updated_at ? new Date(l.updated_at).toISOString() : undefined,
-        })),
-      createdAt: m.created_at ? new Date(m.created_at).toISOString() : undefined,
-      updatedAt: m.updated_at ? new Date(m.updated_at).toISOString() : undefined,
-    }));
+        }));
+
+      return {
+        tabName: m.tab_name,
+        menuName: m.menu_name,
+        parentTab: m.parent_tab || null,
+        menuTitle: m.menu_title,
+        displaySeq: Number(m.display_seq || 0),
+        pages,
+        links,
+        createdAt: m.created_at ? new Date(m.created_at).toISOString() : undefined,
+        updatedAt: m.updated_at ? new Date(m.updated_at).toISOString() : undefined,
+      };
+    });
   }
 
   /**
@@ -234,9 +291,27 @@ export class NavigationService {
       SELECT tab_name, menu_name, page_name, sub_page, page_title, display_seq,
              header_content, body_content, created_at, updated_at
       FROM rnt_menu_pages
-      WHERE tab_name = $1 AND menu_name = $2 AND page_name = $3 AND sub_page = $4;
+      WHERE LOWER(tab_name) = LOWER($1)
+        AND LOWER(menu_name) = LOWER($2)
+        AND LOWER(page_name) = LOWER($3)
+        AND LOWER(sub_page) = LOWER($4);
     `;
-    const { rows } = await this.pool.query(sql, [tabName, menuName, pageName, subPage]);
+    let { rows } = await this.pool.query(sql, [tabName, menuName, pageName, subPage]);
+    if (rows.length === 0) {
+      // Fallback to first available sub_page for this (tab, menu, page)
+      const fallbackSql = `
+        SELECT tab_name, menu_name, page_name, sub_page, page_title, display_seq,
+               header_content, body_content, created_at, updated_at
+        FROM rnt_menu_pages
+        WHERE LOWER(tab_name) = LOWER($1)
+          AND LOWER(menu_name) = LOWER($2)
+          AND LOWER(page_name) = LOWER($3)
+        ORDER BY display_seq ASC
+        LIMIT 1;
+      `;
+      const fallbackRes = await this.pool.query(fallbackSql, [tabName, menuName, pageName]);
+      rows = fallbackRes.rows;
+    }
     if (rows.length === 0) {
       throw new NotFoundError('MenuPage', `${tabName}/${menuName}/${pageName}`);
     }

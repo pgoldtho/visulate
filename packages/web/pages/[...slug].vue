@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { useRoute } from '#imports'
+import { computed, watch } from 'vue'
+import { useRoute, useAsyncData } from '#imports'
 import { useNavigationStore } from '@/stores/navigation'
 import { usePropertiesStore } from '@/stores/properties'
+import { isPropertyScopedContext } from '@/utils/navigation-sync'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
-  Layers,
   Building2,
+  MapPin,
   Receipt,
   Scale,
   Sparkles,
@@ -16,32 +17,110 @@ import {
   FolderTree,
   UserCheck,
   CheckCircle,
+  FileText,
 } from 'lucide-vue-next'
+
+interface CmsPageContent {
+  tabName: string
+  menuName: string
+  pageName: string
+  subPage: string
+  pageTitle: string
+  headerContent?: string | null
+  bodyContent?: string | null
+}
 
 const route = useRoute()
 const navStore = useNavigationStore()
 const propertiesStore = usePropertiesStore()
 
-// Resolve human-readable title based on active tab or route slug
+const slugParts = computed<string[]>(() => {
+  const raw = route.params.slug
+  if (Array.isArray(raw)) return raw.filter(Boolean)
+  return raw ? [String(raw)] : []
+})
+
+// Keep selectedPropertyId synchronized with ?propId= query param
+watch(
+  () => route.query?.propId,
+  (val) => {
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      const id = Number(val)
+      if (!Number.isNaN(id) && id > 0) {
+        propertiesStore.setSelectedPropertyId(id)
+      }
+    }
+  },
+  { immediate: true }
+)
+
+const isPropertyContext = computed(() =>
+  isPropertyScopedContext(navStore.activeL1TabName, route.path)
+)
+
+const selectedProperty = computed(() => propertiesStore.selectedProperty)
+
+// Detect /content/<tabName>/<menuName>/<pageName> CMS contextual page routes
+const cmsPageParams = computed(() => {
+  const parts = slugParts.value
+  if (parts.length >= 4 && parts[0].toLowerCase() === 'content') {
+    return {
+      tabName: decodeURIComponent(parts[1]),
+      menuName: decodeURIComponent(parts[2]),
+      pageName: decodeURIComponent(parts[3]),
+      subPage: route.query?.subPage ? String(route.query.subPage) : '1',
+    }
+  }
+  return null
+})
+
+const { data: cmsPage } = await useAsyncData<CmsPageContent | null>(
+  () =>
+    cmsPageParams.value
+      ? `cms-page-${cmsPageParams.value.tabName}-${cmsPageParams.value.menuName}-${cmsPageParams.value.pageName}-${cmsPageParams.value.subPage}`
+      : 'cms-page-none',
+  async () => {
+    const p = cmsPageParams.value
+    if (!p) return null
+    try {
+      return await $fetch<CmsPageContent | null>(
+        `/api/v1/navigation/pages/${encodeURIComponent(p.tabName)}/${encodeURIComponent(p.menuName)}/${encodeURIComponent(p.pageName)}`,
+        { params: { subPage: p.subPage } }
+      )
+    } catch {
+      return null
+    }
+  },
+  { watch: [cmsPageParams] }
+)
+
+// Resolve human-readable title based on CMS page, active L2 tab, or route slug
 const activeTabInfo = computed(() => {
+  if (cmsPage.value?.pageTitle) {
+    return {
+      title: cmsPage.value.pageTitle,
+      category: navStore.activeL1TabName || cmsPage.value.tabName,
+    }
+  }
+  const activeSub = navStore.activeL2Tab
+  if (activeSub && activeSub.tabHref === route.path) {
+    return { title: activeSub.tabTitle, category: navStore.activeL1TabName }
+  }
   const currentPath = route.path
-  // Check active subtab
   const sub = navStore.activeSubtabs.find(s => s.tabHref === currentPath)
   if (sub) {
     return { title: sub.tabTitle, category: navStore.activeL1TabName }
   }
-  // Check any tab in store
   const anyTab = navStore.tabs.find(t => t.tabHref === currentPath)
   if (anyTab) {
     return { title: anyTab.tabTitle, category: anyTab.parentTab || anyTab.tabName }
   }
-  // Fallback formatting from slug
-  const slugParts = Array.isArray(route.params.slug) ? route.params.slug : [route.params.slug || '']
-  const rawName = slugParts[slugParts.length - 1] || 'workspace'
+  const parts = slugParts.value
+  const rawName = parts[parts.length - 1] || 'workspace'
   const title = rawName
     .replace(/[-_]+/g, ' ')
     .replace(/\b\w/g, (c: string) => c.toUpperCase())
-  const category = slugParts.length > 1 ? slugParts[0].toUpperCase() : 'WORKSPACE'
+  const category = parts.length > 1 ? parts[0].toUpperCase() : 'WORKSPACE'
   return { title, category }
 })
 
@@ -81,6 +160,90 @@ const activeBusinessUnitName = computed(() => {
         </Badge>
       </div>
     </div>
+
+    <!-- Selected Property Context Card (when viewing a property/tenant L2 sub-page with an active property) -->
+    <Card
+      v-if="isPropertyContext && selectedProperty"
+      class="border-indigo-200 bg-white shadow-xs"
+    >
+      <CardHeader class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3">
+        <div>
+          <div class="flex items-center space-x-2">
+            <Building2 class="h-4 w-4 text-indigo-600 shrink-0" />
+            <CardTitle class="text-base font-bold text-slate-900">
+              {{ selectedProperty.propertyName }}
+            </CardTitle>
+            <Badge :variant="selectedProperty.occupancyRate >= 90 ? 'success' : 'warning'">
+              {{ selectedProperty.occupancyRate }}% Occupied
+            </Badge>
+          </div>
+          <div class="flex items-center text-xs text-slate-500 mt-1">
+            <MapPin class="h-3.5 w-3.5 mr-1 text-slate-400 shrink-0" />
+            <span>{{ selectedProperty.address }}</span>
+            <span v-if="selectedProperty.city">, {{ selectedProperty.city }}</span>
+            <span v-if="selectedProperty.state">, {{ selectedProperty.state }}</span>
+          </div>
+        </div>
+        <div class="flex items-center space-x-3">
+          <div class="text-right">
+            <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
+              Monthly Rent Roll
+            </span>
+            <span class="text-sm font-bold font-mono text-slate-900">
+              ${{ selectedProperty.monthlyGrossRent.toLocaleString() }}
+            </span>
+          </div>
+          <NuxtLink :to="`/properties/${selectedProperty.propertyId}`">
+            <Button variant="outline" size="sm" class="text-xs">
+              Property Details
+            </Button>
+          </NuxtLink>
+        </div>
+      </CardHeader>
+      <CardContent class="pt-0">
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 rounded-lg p-3 border border-slate-100 text-xs">
+          <div>
+            <span class="text-slate-500 block">Property ID</span>
+            <span class="font-semibold font-mono text-slate-900">#{{ selectedProperty.propertyId }}</span>
+          </div>
+          <div>
+            <span class="text-slate-500 block">Units Occupied</span>
+            <span class="font-semibold text-slate-900">
+              {{ selectedProperty.occupiedUnits }} / {{ selectedProperty.unitCount }}
+            </span>
+          </div>
+          <div>
+            <span class="text-slate-500 block">Active Sub-Page</span>
+            <span class="font-semibold text-indigo-700">{{ activeTabInfo.title }}</span>
+          </div>
+          <div>
+            <span class="text-slate-500 block">Portfolio</span>
+            <span class="font-semibold text-slate-900 truncate block">{{ activeBusinessUnitName }}</span>
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+
+    <!-- Database CMS Content Card (when viewing a contextual rnt_menu_pages item) -->
+    <Card v-if="cmsPage && (cmsPage.bodyContent || cmsPage.headerContent)" class="border-slate-200 bg-white">
+      <CardHeader>
+        <div class="flex items-center space-x-2 text-indigo-700 font-semibold text-xs uppercase tracking-wider">
+          <FileText class="h-4 w-4" />
+          <span>{{ cmsPage.tabName }} &middot; {{ cmsPage.menuName }}</span>
+        </div>
+        <CardTitle class="text-lg">{{ cmsPage.pageTitle }}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div
+          v-if="cmsPage.bodyContent"
+          class="prose prose-sm max-w-none text-slate-700"
+          v-html="cmsPage.bodyContent"
+        />
+        <p v-else class="text-sm text-slate-500">
+          No body content is configured for this page yet.
+        </p>
+      </CardContent>
+    </Card>
 
     <!-- Active Operational Context Card -->
     <Card class="border-indigo-100 bg-linear-to-r from-indigo-50/50 via-white to-slate-50">

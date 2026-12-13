@@ -520,6 +520,13 @@ export class MockDatabasePool implements IDatabasePool {
         }
         return mockResult<T>(permittedTabs, permittedTabs.length);
       }
+      if (trimmed.includes('LOWER(tab_name) = LOWER($1)')) {
+        const target = params[0]?.toString().toLowerCase();
+        const found = Array.from(this.menuTabs.values())
+          .filter((t) => (t.tab_name || '').toLowerCase() === target && !isMobileTab(t))
+          .map(cleanTab);
+        return mockResult<T>(found, found.length);
+      }
       if (trimmed.includes('tab_name = ANY($1)')) {
         const names = params[0] as string[];
         const matched = names
@@ -537,29 +544,58 @@ export class MockDatabasePool implements IDatabasePool {
 
     // 12h. Navigation: SELECT FROM rnt_menus
     if (trimmed.includes('FROM rnt_menus')) {
-      const tabName = params[0]?.toString();
+      const tabName = (params[0]?.toString() || '').toLowerCase();
       const menus = Array.from(this.menus.values()).filter(
-        (m) => m.tab_name === tabName || m.parent_tab === tabName
+        (m) =>
+          (m.tab_name || '').toLowerCase() === tabName ||
+          (m.parent_tab || '').toLowerCase() === tabName
       );
       return mockResult<T>(menus, menus.length);
     }
 
     // 12i. Navigation: SELECT FROM rnt_menu_pages
     if (trimmed.includes('FROM rnt_menu_pages')) {
-      if (trimmed.includes('WHERE tab_name = $1 AND menu_name = $2 AND page_name = $3')) {
-        const key = `${params[0]}:${params[1]}:${params[2]}:${params[3] || '1'}`;
-        const page = this.menuPages.get(key);
-        return mockResult<T>(page ? [page] : []);
+      if (trimmed.includes('LOWER(page_name) = LOWER($3)') || trimmed.includes('WHERE tab_name = $1 AND menu_name = $2 AND page_name = $3')) {
+        const t = (params[0]?.toString() || '').toLowerCase();
+        const m = (params[1]?.toString() || '').toLowerCase();
+        const p = (params[2]?.toString() || '').toLowerCase();
+        const s = params[3] !== undefined ? params[3]?.toString().toLowerCase() : null;
+        const pages = Array.from(this.menuPages.values()).filter(
+          (row) =>
+            row.tab_name.toLowerCase() === t &&
+            row.menu_name.toLowerCase() === m &&
+            row.page_name.toLowerCase() === p &&
+            (s === null || (row.sub_page || '1').toLowerCase() === s)
+        );
+        return mockResult<T>(pages, pages.length);
       }
-      const tabName = params[0]?.toString();
-      const pages = Array.from(this.menuPages.values()).filter((p) => p.tab_name === tabName);
+      if (Array.isArray(params[0])) {
+        const names = new Set((params[0] as string[]).map((n) => n.toLowerCase()));
+        const pages = Array.from(this.menuPages.values()).filter((p) =>
+          names.has((p.tab_name || '').toLowerCase())
+        );
+        return mockResult<T>(pages, pages.length);
+      }
+      const tabName = (params[0]?.toString() || '').toLowerCase();
+      const pages = Array.from(this.menuPages.values()).filter(
+        (p) => (p.tab_name || '').toLowerCase() === tabName
+      );
       return mockResult<T>(pages, pages.length);
     }
 
     // 12j. Navigation: SELECT FROM rnt_menu_links
     if (trimmed.includes('FROM rnt_menu_links')) {
-      const tabName = params[0]?.toString();
-      const links = Array.from(this.menuLinks.values()).filter((l) => l.tab_name === tabName);
+      if (Array.isArray(params[0])) {
+        const names = new Set((params[0] as string[]).map((n) => n.toLowerCase()));
+        const links = Array.from(this.menuLinks.values()).filter((l) =>
+          names.has((l.tab_name || '').toLowerCase())
+        );
+        return mockResult<T>(links, links.length);
+      }
+      const tabName = (params[0]?.toString() || '').toLowerCase();
+      const links = Array.from(this.menuLinks.values()).filter(
+        (l) => (l.tab_name || '').toLowerCase() === tabName
+      );
       return mockResult<T>(links, links.length);
     }
 

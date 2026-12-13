@@ -4,7 +4,14 @@ import { useRoute, navigateTo } from '#imports'
 import { usePropertiesStore } from '@/stores/properties'
 import { useCopilotStore } from '@/stores/copilot'
 import { useNavigationStore, type MenuTab, type MenuSection, type MenuPageSummary } from '@/stores/navigation'
-import { resolveModernRoute } from '@/utils/route-mapper'
+import { resolveModernRoute, resolveTabRoute } from '@/utils/route-mapper'
+import {
+  matchRouteToTabs,
+  isPropertyScopedContext,
+  isBusinessUnitScopedContext,
+  buildPropertyContextRoute,
+  buildL2NavigationTarget,
+} from '@/utils/navigation-sync'
 import TransactionCopilotModal from '@/components/ai/TransactionCopilotModal.vue'
 import {
   Sparkles,
@@ -29,15 +36,27 @@ const isMobileNavOpen = ref(false)
 const isL3Collapsed = ref(false)
 const sidebarPropertySearch = ref('')
 
-const isPropertyContext = computed(() => {
-  const p = route.path.toLowerCase()
-  const l1 = navStore.activeL1TabName.toLowerCase()
-  return p.startsWith('/properties') || l1 === 'property' || l1 === 'tenant'
-})
+const isPropertyContext = computed(() =>
+  isPropertyScopedContext(navStore.activeL1TabName, route.path)
+)
+const isBusinessUnitContext = computed(() =>
+  isBusinessUnitScopedContext(navStore.activeL1TabName, route.path)
+)
 
 const hasSidebarProperties = computed(() => propertiesStore.sidebarProperties.length > 0)
+const hasBusinessUnits = computed(() => hierarchicalBusinessUnits.value.length > 0)
 const hasContextualMenus = computed(() => navStore.contextualMenus.length > 0)
-const showSidebar = computed(() => (isPropertyContext.value && hasSidebarProperties.value) || hasContextualMenus.value)
+const showSidebar = computed(() =>
+  (isPropertyContext.value && hasSidebarProperties.value) ||
+  (isBusinessUnitContext.value && hasBusinessUnits.value) ||
+  hasContextualMenus.value
+)
+
+const sidebarHeading = computed(() => {
+  if (isPropertyContext.value && hasSidebarProperties.value) return 'Properties'
+  if (isBusinessUnitContext.value && hasBusinessUnits.value) return 'Business Units'
+  return 'Context Menus'
+})
 
 const filteredGroupedProperties = computed(() => {
   const groups = propertiesStore.sidebarPropertiesGrouped
@@ -55,7 +74,24 @@ const filteredGroupedProperties = computed(() => {
 
 function handlePropertySelect(prop: PropertySummary) {
   propertiesStore.setSelectedPropertyId(prop.propertyId)
-  navigateTo(`/properties/${prop.propertyId}`)
+  const target = buildPropertyContextRoute(
+    navStore.activeL1TabName,
+    navStore.activeL2Tab,
+    prop.propertyId,
+    route.path
+  )
+  navigateTo(target)
+}
+
+function handleAllPropertiesClick() {
+  propertiesStore.setSelectedPropertyId(null)
+  const detailsSub = navStore.activeSubtabs.find(
+    s => s.tabName.toLowerCase() === 'property_details' || s.tabHref === '/properties'
+  )
+  if (detailsSub) {
+    navStore.setActiveL2Tab(detailsSub.tabName)
+  }
+  navigateTo('/properties')
 }
 
 // Organize business units with parent-child hierarchy indentation
@@ -94,49 +130,26 @@ const hierarchicalBusinessUnits = computed(() => {
 })
 
 function syncActiveTabWithRoute() {
-  const path = route.path
-
-  // 1. Try matching against Level 1 root tabs
-  for (const tab of navStore.rootTabs) {
-    const href = resolveModernRoute(tab.tabHref)
-    if (href !== '#' && (path === href || (href !== '/' && path.startsWith(href)))) {
-      if (navStore.activeL1TabName.toLowerCase() !== tab.tabName.toLowerCase()) {
-        navStore.setActiveL1Tab(tab.tabName)
-      }
-      return
+  // 1. Synchronize selected property ID from ?propId= query parameter when present
+  const qPropId = route.query?.propId
+  if (qPropId !== undefined && qPropId !== null && String(qPropId).trim() !== '') {
+    const parsedId = Number(qPropId)
+    if (!Number.isNaN(parsedId) && parsedId > 0 && propertiesStore.selectedPropertyId !== parsedId) {
+      propertiesStore.setSelectedPropertyId(parsedId)
     }
   }
 
-  // 2. Try matching against Level 2 subtabs
-  for (const tab of navStore.tabs) {
-    const href = resolveModernRoute(tab.tabHref)
-    if (href !== '#' && (path === href || (href !== '/' && path.startsWith(href)))) {
-      if (tab.parentTab) {
-        if (navStore.activeL1TabName.toLowerCase() !== tab.parentTab.toLowerCase()) {
-          navStore.setActiveL1Tab(tab.parentTab)
-        }
-        navStore.setActiveL2Tab(tab.tabName)
-        return
-      }
-    }
-  }
+  // 2. Resolve matching (L1, L2) tabs using segment-boundary specificity and active-tab disambiguation
+  const match = matchRouteToTabs(
+    route.path,
+    route.query as Record<string, any>,
+    navStore.tabs,
+    navStore.activeL1TabName,
+    navStore.activeL2TabName
+  )
 
-  // 3. Fallback matching for well-known prefixes
-  if (path.startsWith('/properties')) {
-    const propTab = navStore.rootTabs.find(t => t.tabName.toLowerCase() === 'property')
-    if (propTab && navStore.activeL1TabName.toLowerCase() !== 'property') {
-      navStore.setActiveL1Tab(propTab.tabName)
-    }
-  } else if (path.startsWith('/billing') || path.startsWith('/accounting') || path.startsWith('/financials')) {
-    const finTab = navStore.rootTabs.find(t => t.tabName.toLowerCase() === 'financials' || t.tabName.toLowerCase() === 'payment')
-    if (finTab && navStore.activeL1TabName.toLowerCase() !== finTab.tabName.toLowerCase()) {
-      navStore.setActiveL1Tab(finTab.tabName)
-    }
-  } else if (path.startsWith('/ai-assistant')) {
-    const aiTab = navStore.rootTabs.find(t => t.tabName.toLowerCase() === 'ai_copilot')
-    if (aiTab && navStore.activeL1TabName.toLowerCase() !== 'ai_copilot') {
-      navStore.setActiveL1Tab(aiTab.tabName)
-    }
+  if (match) {
+    navStore.syncActiveTabs(match.l1TabName, match.l2TabName)
   }
 }
 
@@ -151,37 +164,65 @@ onMounted(async () => {
   syncActiveTabWithRoute()
 })
 
-watch(() => route.path, () => {
-  syncActiveTabWithRoute()
+watch(
+  () => [route.path, route.query?.propId, route.query?.m2],
+  () => {
+    syncActiveTabWithRoute()
+  }
+)
+
+watch(isPropertyContext, async (inPropertyCtx) => {
+  if (inPropertyCtx && propertiesStore.properties.length === 0 && !propertiesStore.isLoading) {
+    await propertiesStore.fetchProperties(propertiesStore.selectedBusinessUnitId ?? undefined)
+  }
 })
 
 function handleL1Click(tab: MenuTab) {
   navStore.setActiveL1Tab(tab.tabName)
-  const targetHref = resolveModernRoute(tab.tabHref)
+  const activeSub = navStore.activeL2Tab || navStore.activeSubtabs[0]
+  if (activeSub) {
+    const subHref = buildL2NavigationTarget(tab.tabName, activeSub, propertiesStore.selectedPropertyId)
+    if (subHref && subHref !== '#') {
+      navigateTo(subHref)
+      return
+    }
+  }
+  const targetHref = resolveTabRoute(tab.tabName, tab.tabHref, null)
   if (targetHref && targetHref !== '#') {
     navigateTo(targetHref)
-  } else {
-    const subtabs = navStore.activeSubtabs
-    if (subtabs.length > 0) {
-      const subHref = resolveModernRoute(subtabs[0].tabHref)
-      if (subHref && subHref !== '#') {
-        navigateTo(subHref)
-      }
-    }
   }
 }
 
 function handleL2Click(sub: MenuTab) {
   navStore.setActiveL2Tab(sub.tabName)
-  const targetHref = resolveModernRoute(sub.tabHref)
+  const targetHref = buildL2NavigationTarget(
+    navStore.activeL1TabName,
+    sub,
+    propertiesStore.selectedPropertyId
+  )
   if (targetHref && targetHref !== '#') {
     navigateTo(targetHref)
   }
 }
 
+function isContextualPageActive(menu: MenuSection, page: MenuPageSummary): boolean {
+  const expectedPath = `/content/${encodeURIComponent(menu.tabName)}/${encodeURIComponent(menu.menuName)}/${encodeURIComponent(page.pageName)}`.toLowerCase()
+  return route.path.toLowerCase() === expectedPath
+}
+
+function isExternalLink(url: string): boolean {
+  return /^https?:\/\//i.test(url || '')
+}
+
 function handlePageClick(menu: MenuSection, page: MenuPageSummary) {
-  const target = resolveModernRoute(page.pageName.endsWith('.php') ? page.pageName : `/${menu.tabName}/${menu.menuName}/${page.pageName}`)
-  navigateTo(target)
+  if (page.pageName.endsWith('.php')) {
+    navigateTo(resolveModernRoute(page.pageName))
+    return
+  }
+  const subPageParam = page.subPage ? `?subPage=${encodeURIComponent(page.subPage)}` : ''
+  navigateTo(
+    `/content/${encodeURIComponent(menu.tabName)}/${encodeURIComponent(menu.menuName)}/${encodeURIComponent(page.pageName)}${subPageParam}`
+  )
 }
 
 async function handleRoleChange(roleName: string) {
@@ -328,8 +369,9 @@ async function handleBusinessUnitChange(id: number | null) {
         <div class="flex items-center justify-between w-full pb-2 border-b border-slate-100">
           <div v-if="!isL3Collapsed" class="flex items-center space-x-1.5 truncate">
             <Building2 v-if="isPropertyContext && hasSidebarProperties" class="h-4 w-4 text-indigo-600 shrink-0" />
+            <FolderTree v-else-if="isBusinessUnitContext && hasBusinessUnits" class="h-4 w-4 text-indigo-600 shrink-0" />
             <span class="text-[11px] font-bold text-slate-500 uppercase tracking-wider truncate">
-              {{ isPropertyContext && hasSidebarProperties ? 'Properties' : 'Context Menus' }}
+              {{ sidebarHeading }}
             </span>
           </div>
           <button
@@ -345,18 +387,19 @@ async function handleBusinessUnitChange(id: number | null) {
 
         <!-- Collapsed Mode Mini-Icons -->
         <div v-if="isL3Collapsed" class="flex flex-col items-center space-y-3 pt-2">
-          <NuxtLink
-            to="/properties"
-            class="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition"
+          <button
+            type="button"
+            @click="handleAllPropertiesClick"
+            class="p-2 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
             title="All Properties"
           >
             <Building2 class="h-5 w-5" />
-          </NuxtLink>
+          </button>
         </div>
 
-        <!-- Expanded Mode: Property Switcher & Contextual Menus -->
+        <!-- Expanded Mode: Property Switcher, Business Units & Contextual Menus -->
         <div v-else class="space-y-4 overflow-y-auto max-h-[calc(100vh-140px)] pr-1">
-          <!-- Property Switcher (When in Property Context) -->
+          <!-- Property Switcher (When in Property or Tenant Context) -->
           <div v-if="isPropertyContext && hasSidebarProperties" class="space-y-3">
             <!-- Filter Properties Input -->
             <div class="relative">
@@ -370,18 +413,19 @@ async function handleBusinessUnitChange(id: number | null) {
             </div>
 
             <!-- Master Properties Directory Link -->
-            <NuxtLink
-              to="/properties"
+            <button
+              type="button"
+              @click="handleAllPropertiesClick"
               :class="[
-                'flex items-center space-x-2 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors',
-                route.path === '/properties'
+                'w-full flex items-center space-x-2 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer text-left',
+                route.path === '/properties' && !propertiesStore.selectedPropertyId
                   ? 'bg-indigo-50 text-indigo-700'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               ]"
             >
               <Building2 class="h-3.5 w-3.5 shrink-0" />
               <span>All Properties Directory</span>
-            </NuxtLink>
+            </button>
 
             <!-- Grouped Properties by Business Unit (Legacy PHP left.tpl fidelity) -->
             <div
@@ -416,33 +460,77 @@ async function handleBusinessUnitChange(id: number | null) {
             </div>
           </div>
 
-          <!-- Level 3 Contextual Menus (from rnt_menus / rnt_menu_pages) -->
-          <div v-if="navStore.contextualMenus.length > 0" class="space-y-4 pt-2 border-t border-slate-100">
-            <div v-for="menu in navStore.contextualMenus" :key="menu.menuName" class="space-y-1">
+          <!-- Business Unit Context Switcher (Legacy PHP header2.tpl parity for Business & Payment domains) -->
+          <div v-if="isBusinessUnitContext && hasBusinessUnits" class="space-y-1">
+            <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-2">
+              Business Unit
+            </div>
+            <div class="space-y-0.5">
+              <button
+                v-for="bu in hierarchicalBusinessUnits"
+                :key="bu.id"
+                type="button"
+                @click="handleBusinessUnitChange(bu.id)"
+                :class="[
+                  'w-full text-left rounded-md px-2.5 py-1.5 text-xs transition-colors cursor-pointer truncate',
+                  propertiesStore.selectedBusinessUnitId === bu.id
+                    ? 'bg-indigo-50 text-indigo-700 font-semibold border-l-2 border-indigo-600 pl-2'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                ]"
+              >
+                {{ bu.name }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Level 3 Contextual Menus (from rnt_menus / rnt_menu_pages / rnt_menu_links) -->
+          <div
+            v-if="navStore.contextualMenus.length > 0"
+            :class="[
+              'space-y-4',
+              ((isPropertyContext && hasSidebarProperties) || (isBusinessUnitContext && hasBusinessUnits))
+                ? 'pt-2 border-t border-slate-100'
+                : ''
+            ]"
+          >
+            <div v-for="menu in navStore.contextualMenus" :key="`${menu.tabName}:${menu.menuName}`" class="space-y-1">
               <div class="text-[11px] font-bold text-slate-400 uppercase tracking-wider px-2">
                 {{ menu.menuTitle }}
               </div>
               <div class="space-y-0.5">
                 <button
                   v-for="page in menu.pages"
-                  :key="page.pageName"
+                  :key="`${page.pageName}:${page.subPage}`"
                   type="button"
                   @click="handlePageClick(menu, page)"
-                  class="w-full text-left rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                  :class="[
+                    'w-full text-left rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                    isContextualPageActive(menu, page)
+                      ? 'bg-indigo-50 text-indigo-700 font-semibold border-l-2 border-indigo-600 pl-2'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  ]"
                 >
                   {{ page.pageTitle }}
                 </button>
-                <a
-                  v-for="link in menu.links"
-                  :key="link.linkTitle"
-                  :href="resolveModernRoute(link.linkUrl)"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="flex items-center justify-between w-full rounded-md px-2.5 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50 transition-colors"
-                >
-                  <span>{{ link.linkTitle }}</span>
-                  <ExternalLink class="h-3 w-3 ml-1 shrink-0 opacity-70" />
-                </a>
+                <template v-for="link in menu.links" :key="link.linkTitle">
+                  <a
+                    v-if="isExternalLink(link.linkUrl)"
+                    :href="link.linkUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="flex items-center justify-between w-full rounded-md px-2.5 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50 transition-colors"
+                  >
+                    <span>{{ link.linkTitle }}</span>
+                    <ExternalLink class="h-3 w-3 ml-1 shrink-0 opacity-70" />
+                  </a>
+                  <NuxtLink
+                    v-else
+                    :to="resolveModernRoute(link.linkUrl)"
+                    class="block w-full rounded-md px-2.5 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-50 transition-colors"
+                  >
+                    {{ link.linkTitle }}
+                  </NuxtLink>
+                </template>
               </div>
             </div>
           </div>

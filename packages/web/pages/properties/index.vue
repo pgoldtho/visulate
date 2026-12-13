@@ -46,13 +46,9 @@ const { data: properties, pending, error, refresh } = await useAsyncData<Propert
   'properties-list',
   async () => {
     const buId = propertiesStore.selectedBusinessUnitId
-    const data = await $fetch<PropertySummary[]>('/api/properties', {
-      params: buId ? { businessId: buId } : {},
-    })
-    const list = data || []
-    propertiesStore.properties = list
+    await propertiesStore.fetchProperties(buId ?? undefined)
     propertiesStore.setSelectedPropertyId(null)
-    return list
+    return propertiesStore.sidebarProperties
   },
   { watch: [() => propertiesStore.selectedBusinessUnitId] }
 )

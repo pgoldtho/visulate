@@ -173,4 +173,76 @@ describe('stores/navigation.ts', () => {
     expect(store.contextualMenus[0].links[0].linkUrl).toBe('/billing')
     expect(store.contextualMenus[0].links[1].linkUrl).toBe('/accounting/trial-balance')
   })
+
+  it('passes parentTab query param when fetching L2 contextual menus and fetches L1 menus when L1 has no subtabs', async () => {
+    const store = useNavigationStore()
+    const fetchMock = vi.fn().mockResolvedValue([])
+    ;(globalThis as any).$fetch = fetchMock
+
+    store.tabs = [
+      {
+        tabName: 'visulate_search',
+        tabTitle: 'Florida',
+        parentTab: null,
+        displaySeq: 1,
+        tabHref: '/search',
+        subtabs: [],
+      },
+      {
+        tabName: 'property',
+        tabTitle: 'Property',
+        parentTab: null,
+        displaySeq: 20,
+        tabHref: '/properties',
+        subtabs: [
+          { tabName: 'property_details', tabTitle: 'Property', parentTab: 'property', displaySeq: 10, tabHref: '/properties' },
+          { tabName: 'property_estimates', tabTitle: 'Estimates', parentTab: 'property', displaySeq: 20, tabHref: '/properties/estimates' },
+        ],
+      },
+    ]
+
+    // Atomic sync to L1='property', L2='property_estimates' fetches ONCE with ?parentTab=property
+    await store.syncActiveTabs('property', 'property_estimates')
+    expect(store.activeL1TabName).toBe('property')
+    expect(store.activeL2TabName).toBe('property_estimates')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/navigation/menus/property_estimates?parentTab=property')
+
+    // L1 tab with no subtabs still fetches contextual menus for itself
+    fetchMock.mockClear()
+    store.setActiveL1Tab('visulate_search')
+    expect(store.activeL1TabName).toBe('visulate_search')
+    expect(store.activeL2TabName).toBe('')
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/navigation/menus/visulate_search')
+  })
+
+  it('ignores stale out-of-order fetchContextualMenus responses', async () => {
+    const store = useNavigationStore()
+    let resolveFirst!: (val: any) => void
+    let resolveSecond!: (val: any) => void
+
+    const firstPromise = new Promise(res => { resolveFirst = res })
+    const secondPromise = new Promise(res => { resolveSecond = res })
+
+    ;(globalThis as any).$fetch = vi.fn()
+      .mockReturnValueOnce(firstPromise)
+      .mockReturnValueOnce(secondPromise)
+
+    const p1 = store.fetchContextualMenus('property_details', 'property')
+    const p2 = store.fetchContextualMenus('property_estimates', 'property')
+
+    // Second request finishes first
+    resolveSecond([
+      { tabName: 'property_estimates', menuName: 'est', parentTab: 'property', menuTitle: 'Estimates Tools', displaySeq: 10, pages: [], links: [] },
+    ])
+    await p2
+    expect(store.contextualMenus[0]?.menuTitle).toBe('Estimates Tools')
+
+    // Stale first request finishes later — must NOT overwrite newer menus
+    resolveFirst([
+      { tabName: 'property_details', menuName: 'det', parentTab: 'property', menuTitle: 'Stale Details Menu', displaySeq: 10, pages: [], links: [] },
+    ])
+    await p1
+    expect(store.contextualMenus[0]?.menuTitle).toBe('Estimates Tools')
+  })
 })

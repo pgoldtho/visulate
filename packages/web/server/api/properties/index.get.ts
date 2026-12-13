@@ -10,7 +10,14 @@ export default defineEventHandler(async (event) => {
 
   try {
     const params = new URLSearchParams()
-    params.append('businessId', String(query.businessId))
+    if (
+      query.businessId !== undefined &&
+      query.businessId !== null &&
+      String(query.businessId).trim() !== '' &&
+      String(query.businessId) !== 'undefined'
+    ) {
+      params.append('businessId', String(query.businessId))
+    }
     if (query.status) params.append('status', String(query.status))
     if (query.limit) params.append('limit', String(query.limit))
     if (query.offset) params.append('offset', String(query.offset))

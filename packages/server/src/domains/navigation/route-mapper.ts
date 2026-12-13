@@ -61,10 +61,10 @@ export const LEGACY_PHP_ROUTE_MAP: Record<string, string> = {
   'city_data-data.php': '/business/reports',
   'city_data-description.php': '/business/reports',
   'calc.php': '/properties/estimates',
-  'visulate_search.php': '/properties',
+  'visulate_search.php': '/search',
   'get_spreadsheet.php': '/properties',
   'save_as_spreadsheet.php': '/properties',
-  'dbcontent.php': '/business/summary',
+  'dbcontent.php': '/content',
 };
 
 /**
@@ -105,4 +105,46 @@ export function resolveModernRoute(href: string | null | undefined): string {
 
   // Ensure internal route has leading slash
   return cleanHref.startsWith('/') ? cleanHref : `/${cleanHref}`;
+}
+
+/**
+ * Resolves a navigation tab's canonical route while disambiguating legacy/public tabs
+ * (e.g., Florida / visulate_search / public dbcontent) so they never collide with
+ * operational domains such as /properties or /business/summary.
+ */
+export function resolveTabRoute(
+  tabName: string,
+  tabHref: string | null | undefined,
+  parentTab?: string | null
+): string {
+  const resolved = resolveModernRoute(tabHref);
+  const name = (tabName || '').trim().toLowerCase();
+  const parent = (parentTab || '').trim().toLowerCase();
+
+  // Disambiguate legacy Florida / Visulate Search root tab (previously mapped to /properties)
+  if (name === 'visulate_search' || name.startsWith('visulate_search')) {
+    if (resolved === '#' || resolved === '/properties' || resolved === '/business/summary') {
+      return '/search';
+    }
+  }
+
+  // Disambiguate legacy public / Florida CMS content tabs (previously mapped to /business/summary or /properties)
+  if (name === 'public' || name === 'florida') {
+    if (resolved === '#' || resolved === '/properties' || resolved === '/business/summary' || resolved === '/content') {
+      return '/content';
+    }
+  }
+
+  if (parent === 'public' || parent === 'florida' || parent === 'visulate_search') {
+    if (resolved === '#' || resolved === '/properties' || resolved === '/business/summary' || resolved === '/content') {
+      return `/content/${encodeURIComponent(tabName)}`;
+    }
+  }
+
+  // Any other dbcontent tab gets its own unique content route
+  if (resolved === '/content' && parent) {
+    return `/content/${encodeURIComponent(tabName)}`;
+  }
+
+  return resolved;
 }

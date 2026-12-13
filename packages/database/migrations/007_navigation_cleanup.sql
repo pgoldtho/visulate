@@ -25,7 +25,10 @@ WHERE LOWER(tab_name) = 'pc';
 -- 4. Normalize legacy .php paths to modern Nuxt 3 routes
 -- Business & Portfolio Summary
 UPDATE rnt_menu_tabs SET tab_href = '/business/summary' 
-WHERE tab_href IN ('property_home_summary.php', 'property_home_summary-others.php', 'property_home_summary-buyer.php', 'dbcontent.php');
+WHERE tab_href IN ('property_home_summary.php', 'property_home_summary-others.php', 'property_home_summary-buyer.php');
+
+UPDATE rnt_menu_tabs SET tab_href = '/content'
+WHERE tab_href = 'dbcontent.php';
 
 UPDATE rnt_menu_tabs SET tab_href = '/business/units' 
 WHERE tab_href = 'property_business_units.php';
@@ -44,7 +47,10 @@ WHERE tab_href IN ('business_reports.php', 'city_data.php', 'city_data-data.php'
 
 -- Properties & Estimates
 UPDATE rnt_menu_tabs SET tab_href = '/properties' 
-WHERE tab_href IN ('property_details.php', 'visulate_search.php', 'get_spreadsheet.php', 'save_as_spreadsheet.php');
+WHERE tab_href IN ('property_details.php', 'get_spreadsheet.php', 'save_as_spreadsheet.php');
+
+UPDATE rnt_menu_tabs SET tab_href = '/search'
+WHERE tab_href = 'visulate_search.php';
 
 UPDATE rnt_menu_tabs SET tab_href = '/properties/summary' 
 WHERE tab_href = 'property_summary.php';

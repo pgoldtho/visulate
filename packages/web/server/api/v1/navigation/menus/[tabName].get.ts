@@ -1,4 +1,4 @@
-import { defineEventHandler, getRouterParam } from 'h3'
+import { defineEventHandler, getQuery, getRouterParam } from 'h3'
 import { useRuntimeConfig } from '#imports'
 
 export interface MenuPageSummary {
@@ -29,40 +29,18 @@ export default defineEventHandler(async (event) => {
     return []
   }
 
+  const query = getQuery(event)
+  const parentTab = query.parentTab ? String(query.parentTab).trim() : ''
+
   try {
-    const response = await fetch(`${backendUrl}/api/v1/navigation/menus/${encodeURIComponent(tabName)}`)
+    const parentParam = parentTab ? `?parentTab=${encodeURIComponent(parentTab)}` : ''
+    const response = await fetch(`${backendUrl}/api/v1/navigation/menus/${encodeURIComponent(tabName)}${parentParam}`)
     if (!response.ok) {
       throw new Error(`Backend API returned HTTP ${response.status}`)
     }
     return await response.json()
   } catch (err: any) {
     console.error(`[api/navigation/menus/${tabName}] Error fetching contextual menus from backend:`, err?.message)
-    // Return standard fallback contextual menu for resilient UX
-    return [
-      {
-        tabName,
-        menuName: 'operations',
-        parentTab: null,
-        menuTitle: 'Operations',
-        displaySeq: 10,
-        pages: [
-          {
-            tabName,
-            menuName: 'operations',
-            pageName: 'overview',
-            subPage: 'main',
-            pageTitle: 'Overview & Details',
-            displaySeq: 10,
-          },
-        ],
-        links: [
-          {
-            linkTitle: 'Quick Documentation',
-            linkUrl: '#',
-            displaySeq: 10,
-          },
-        ],
-      },
-    ]
+    return []
   }
 })

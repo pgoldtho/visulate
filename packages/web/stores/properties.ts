@@ -172,8 +172,17 @@ export const usePropertiesStore = defineStore('properties', {
       this.isLoading = true
       this.error = null
       try {
-        const params: Record<string, any> = {}
-        if (buId) params.businessId = buId
+        const params: Record<string, any> = { limit: 200 }
+        // If a parent portfolio BU has descendant child BUs, fetch across all BUs so
+        // sidebarProperties / sidebarPropertiesGrouped can display child-BU properties.
+        const hasChildUnits =
+          buId !== null &&
+          buId !== undefined &&
+          this.businessUnits.some(bu => bu.parentBusinessId === buId)
+
+        if (buId && !hasChildUnits) {
+          params.businessId = buId
+        }
         const data = await $fetch<PropertySummary[]>('/api/properties', { params })
         this.properties = data || []
         if (this.selectedPropertyId && !this.properties.some(p => p.propertyId === this.selectedPropertyId)) {

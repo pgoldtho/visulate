@@ -116,13 +116,15 @@ def build_table_definitions(cfg: MigrationConfig) -> List[Dict[str, Any]]:
                     CASE WHEN LOWER(PARENT_TAB) = 'pc' THEN NULL ELSE PARENT_TAB END AS PARENT_TAB,
                     NVL(DISPLAY_SEQ, 0) AS DISPLAY_SEQ,
                     CASE 
-                        WHEN TAB_HREF IN ('property_home_summary.php', 'property_home_summary-others.php', 'property_home_summary-buyer.php', 'dbcontent.php') THEN '/business/summary'
+                        WHEN TAB_HREF IN ('property_home_summary.php', 'property_home_summary-others.php', 'property_home_summary-buyer.php') THEN '/business/summary'
+                        WHEN TAB_HREF = 'dbcontent.php' THEN '/content'
                         WHEN TAB_HREF = 'property_business_units.php' THEN '/business/units'
                         WHEN TAB_HREF IN ('property_partners.php', 'property_partners-partner.php', 'property_partners-search.php') THEN '/business/partners'
                         WHEN TAB_HREF IN ('property_supplier.php', 'property_supplier-supplier.php', 'property_supplier-search.php') THEN '/business/vendors'
                         WHEN TAB_HREF IN ('property_section8.php', 'property_section8-section8.php', 'property_section8-search.php') THEN '/business/section8'
                         WHEN TAB_HREF IN ('business_reports.php', 'city_data.php', 'city_data-data.php', 'city_data-description.php') THEN '/business/reports'
-                        WHEN TAB_HREF IN ('property_details.php', 'visulate_search.php', 'get_spreadsheet.php', 'save_as_spreadsheet.php') THEN '/properties'
+                        WHEN TAB_HREF IN ('property_details.php', 'get_spreadsheet.php', 'save_as_spreadsheet.php') THEN '/properties'
+                        WHEN TAB_HREF = 'visulate_search.php' THEN '/search'
                         WHEN TAB_HREF = 'property_summary.php' THEN '/properties/summary'
                         WHEN TAB_HREF = 'property_finance.php' THEN '/properties/finance'
                         WHEN TAB_HREF IN ('property_estimates.php', 'calc.php') THEN '/properties/estimates'

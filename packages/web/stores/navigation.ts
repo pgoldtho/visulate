@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { resolveModernRoute } from '@/utils/route-mapper'
+import { resolveModernRoute, resolveTabRoute } from '@/utils/route-mapper'
 
 export interface UserRole {
   roleId: number
@@ -43,7 +43,9 @@ export const useNavigationStore = defineStore('navigation', {
     tabs: [] as MenuTab[],
     activeL1TabName: 'PROPERTY' as string,
     activeL2TabName: 'PROPERTIES' as string,
+    lastL2ByL1: {} as Record<string, string>,
     contextualMenus: [] as MenuSection[],
+    menuFetchSeq: 0,
     isLoadingRoles: false,
     isLoadingNavigation: false,
     isLoadingMenus: false,
@@ -78,6 +80,12 @@ export const useNavigationStore = defineStore('navigation', {
       const found = state.availableRoles.find(r => r.roleName.toUpperCase() === state.activeRole.toUpperCase())
       return found?.description || 'Active user operational persona'
     },
+
+    activeL2Tab(state): MenuTab | undefined {
+      const target = (state.activeL2TabName || '').toLowerCase()
+      if (!target) return undefined
+      return this.activeSubtabs.find(s => s.tabName.toLowerCase() === target)
+    },
   },
 
   actions: {
@@ -86,20 +94,62 @@ export const useNavigationStore = defineStore('navigation', {
       await this.fetchNavigationForActiveRole()
     },
 
-    setActiveL1Tab(tabName: string) {
+    setActiveL1Tab(tabName: string, preferredL2TabName?: string) {
       this.activeL1TabName = tabName
       const subtabs = this.activeSubtabs
       if (subtabs.length > 0) {
-        this.setActiveL2Tab(subtabs[0].tabName)
+        const l1Key = tabName.toLowerCase()
+        const remembered = preferredL2TabName || this.lastL2ByL1[l1Key]
+        const chosen =
+          (remembered && subtabs.find(s => s.tabName.toLowerCase() === remembered.toLowerCase())) ||
+          subtabs[0]
+        this.setActiveL2Tab(chosen.tabName)
       } else {
         this.activeL2TabName = ''
-        this.contextualMenus = []
+        this.fetchContextualMenus(tabName)
       }
     },
 
     async setActiveL2Tab(tabName: string) {
       this.activeL2TabName = tabName
-      await this.fetchContextualMenus(tabName)
+      if (this.activeL1TabName && tabName) {
+        this.lastL2ByL1[this.activeL1TabName.toLowerCase()] = tabName
+      }
+      await this.fetchContextualMenus(tabName, this.activeL1TabName)
+    },
+
+    /**
+     * Atomically updates both L1 and L2 active tabs (e.g., from route synchronization)
+     * without triggering intermediate fetches for subtabs[0].
+     */
+    async syncActiveTabs(l1TabName: string, l2TabName?: string) {
+      const l1Changed = this.activeL1TabName.toLowerCase() !== l1TabName.toLowerCase()
+      this.activeL1TabName = l1TabName
+      const subtabs = this.activeSubtabs
+
+      let resolvedL2 = ''
+      if (l2TabName && subtabs.some(s => s.tabName.toLowerCase() === l2TabName.toLowerCase())) {
+        resolvedL2 = subtabs.find(s => s.tabName.toLowerCase() === l2TabName.toLowerCase())!.tabName
+      } else if (l2TabName && subtabs.length === 0) {
+        resolvedL2 = l2TabName
+      } else if (subtabs.length > 0) {
+        const currentValid = subtabs.find(s => s.tabName.toLowerCase() === this.activeL2TabName.toLowerCase())
+        const remembered = this.lastL2ByL1[l1TabName.toLowerCase()]
+        const rememberedValid = remembered
+          ? subtabs.find(s => s.tabName.toLowerCase() === remembered.toLowerCase())
+          : undefined
+        resolvedL2 = (currentValid || rememberedValid || subtabs[0]).tabName
+      }
+
+      const l2Changed = this.activeL2TabName.toLowerCase() !== resolvedL2.toLowerCase()
+      this.activeL2TabName = resolvedL2
+      if (resolvedL2) {
+        this.lastL2ByL1[l1TabName.toLowerCase()] = resolvedL2
+      }
+
+      if (l1Changed || l2Changed || this.contextualMenus.length === 0) {
+        await this.fetchContextualMenus(resolvedL2 || l1TabName, l1TabName)
+      }
     },
 
     async fetchRoles() {
@@ -140,22 +190,28 @@ export const useNavigationStore = defineStore('navigation', {
               const parent = (t.parentTab || '').toLowerCase()
               return name !== 'mobi' && name !== 'pc' && parent !== 'mobi' && !name.startsWith('mobi_')
             })
-            .map(t => ({
-              ...t,
-              parentTab: (t.parentTab && t.parentTab.toLowerCase() === 'pc') ? null : (t.parentTab || null),
-              tabHref: resolveModernRoute(t.tabHref),
-              subtabs: (t.subtabs || [])
-                .filter(s => {
-                  const sName = s.tabName.toLowerCase()
-                  const sParent = (s.parentTab || '').toLowerCase()
-                  return sName !== 'mobi' && sName !== 'pc' && sParent !== 'mobi' && !sName.startsWith('mobi_')
-                })
-                .map(s => ({
-                  ...s,
-                  parentTab: (s.parentTab && s.parentTab.toLowerCase() === 'pc') ? null : (s.parentTab || null),
-                  tabHref: resolveModernRoute(s.tabHref),
-                })),
-            }))
+            .map(t => {
+              const cleanParent = (t.parentTab && t.parentTab.toLowerCase() === 'pc') ? null : (t.parentTab || null)
+              return {
+                ...t,
+                parentTab: cleanParent,
+                tabHref: resolveTabRoute(t.tabName, t.tabHref, cleanParent),
+                subtabs: (t.subtabs || [])
+                  .filter(s => {
+                    const sName = s.tabName.toLowerCase()
+                    const sParent = (s.parentTab || '').toLowerCase()
+                    return sName !== 'mobi' && sName !== 'pc' && sParent !== 'mobi' && !sName.startsWith('mobi_')
+                  })
+                  .map(s => {
+                    const cleanSubParent = (s.parentTab && s.parentTab.toLowerCase() === 'pc') ? null : (s.parentTab || t.tabName)
+                    return {
+                      ...s,
+                      parentTab: cleanSubParent,
+                      tabHref: resolveTabRoute(s.tabName, s.tabHref, cleanSubParent),
+                    }
+                  }),
+              }
+            })
         }
         if (this.rootTabs.length > 0 && !this.rootTabs.some(t => t.tabName.toLowerCase() === this.activeL1TabName.toLowerCase())) {
           this.setActiveL1Tab(this.rootTabs[0].tabName)
@@ -163,8 +219,8 @@ export const useNavigationStore = defineStore('navigation', {
           const subtabs = this.activeSubtabs
           if (subtabs.length > 0 && !subtabs.some(s => s.tabName.toLowerCase() === this.activeL2TabName.toLowerCase())) {
             this.setActiveL2Tab(subtabs[0].tabName)
-          } else if (this.activeL2TabName) {
-            await this.fetchContextualMenus(this.activeL2TabName)
+          } else {
+            await this.fetchContextualMenus(this.activeL2TabName || this.activeL1TabName, this.activeL1TabName)
           }
         }
       } catch (err: any) {
@@ -174,15 +230,23 @@ export const useNavigationStore = defineStore('navigation', {
       }
     },
 
-    async fetchContextualMenus(tabName: string) {
+    async fetchContextualMenus(tabName: string, parentTab?: string) {
       if (!tabName) {
+        this.menuFetchSeq += 1
         this.contextualMenus = []
         return
       }
+      const seq = ++this.menuFetchSeq
       this.isLoadingMenus = true
       try {
         if (typeof $fetch === 'function') {
-          const data = await $fetch<MenuSection[]>(`/api/v1/navigation/menus/${encodeURIComponent(tabName)}`)
+          const parentQuery =
+            parentTab && parentTab.toLowerCase() !== tabName.toLowerCase()
+              ? `?parentTab=${encodeURIComponent(parentTab)}`
+              : ''
+          const data = await $fetch<MenuSection[]>(`/api/v1/navigation/menus/${encodeURIComponent(tabName)}${parentQuery}`)
+          // Ignore stale out-of-order responses
+          if (seq !== this.menuFetchSeq) return
           this.contextualMenus = (data || []).map(m => ({
             ...m,
             links: (m.links || []).map(l => ({
@@ -190,14 +254,18 @@ export const useNavigationStore = defineStore('navigation', {
               linkUrl: resolveModernRoute(l.linkUrl),
             })),
           }))
-        } else {
+        } else if (seq === this.menuFetchSeq) {
           this.contextualMenus = []
         }
       } catch (err: any) {
         console.error('[stores/navigation] Failed to fetch contextual menus:', err?.message || err)
-        this.contextualMenus = []
+        if (seq === this.menuFetchSeq) {
+          this.contextualMenus = []
+        }
       } finally {
-        this.isLoadingMenus = false
+        if (seq === this.menuFetchSeq) {
+          this.isLoadingMenus = false
+        }
       }
     },
   },
