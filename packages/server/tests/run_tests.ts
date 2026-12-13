@@ -72,6 +72,7 @@ async function runTestSuite() {
   require('./property.service.test');
   require('./tenancy.service.test');
   require('./contact.service.test');
+  require('./navigation.service.test');
   require('./api.test');
   require('./ai_copilot.test');
   require('./accounting_engine.test');

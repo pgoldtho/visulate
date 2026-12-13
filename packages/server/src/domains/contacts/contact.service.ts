@@ -1,13 +1,15 @@
 import { IDatabasePool } from '../../db';
-import { NotFoundError, ValidationError } from '../../errors';
+import { ConflictError, NotFoundError, ValidationError } from '../../errors';
 import {
   BusinessUnit,
   BusinessUnitHierarchyNode,
+  BusinessUnitPropertySummary,
   CreateBusinessUnitInput,
   CreatePersonInput,
   CreateTenantInput,
   Person,
   TenantProfile,
+  UpdateBusinessUnitInput,
   UpdatePersonInput,
 } from './contact.types';
 
@@ -335,10 +337,26 @@ export class ContactService {
 
   /**
    * Creates a new business unit (supporting root portfolio or nested child operating LLC).
+   * Enforces name uniqueness within the parent business unit.
    */
   async createBusinessUnit(input: CreateBusinessUnitInput): Promise<BusinessUnit> {
     if (!input.businessName || input.businessName.trim().length === 0) {
       throw new ValidationError('businessName is required');
+    }
+
+    let parentId: string | null = null;
+    if (input.parentBusinessId !== undefined && input.parentBusinessId !== null && input.parentBusinessId !== '0' && input.parentBusinessId !== 0) {
+      parentId = input.parentBusinessId.toString();
+    }
+
+    // Enforce uniqueness within parent portfolio (matching RNT_BUSINESS_UNITS_PKG.check_unique)
+    const uniqueSql = parentId === null
+      ? `SELECT 1 FROM rnt_business_units WHERE parent_business_id IS NULL AND LOWER(business_name) = LOWER($1);`
+      : `SELECT 1 FROM rnt_business_units WHERE parent_business_id = $1 AND LOWER(business_name) = LOWER($2);`;
+    const uniqueParams = parentId === null ? [input.businessName.trim()] : [parentId, input.businessName.trim()];
+    const { rows: existingRows } = await this.pool.query(uniqueSql, uniqueParams);
+    if (existingRows.length > 0) {
+      throw new ValidationError(`Name of business unit must be unique in parent business unit: '${input.businessName.trim()}'.`);
     }
 
     const insertSql = `
@@ -350,11 +368,6 @@ export class ContactService {
         active_yn, created_at, updated_at;
     `;
 
-    let parentId: string | null = null;
-    if (input.parentBusinessId !== undefined && input.parentBusinessId !== null && input.parentBusinessId !== '0' && input.parentBusinessId !== 0) {
-      parentId = input.parentBusinessId.toString();
-    }
-
     const params = [
       parentId,
       input.businessName.trim(),
@@ -363,6 +376,202 @@ export class ContactService {
 
     const { rows } = await this.pool.query(insertSql, params);
     return this.mapBusinessUnitRow({ ...rows[0], property_count: 0 });
+  }
+
+  /**
+   * Updates an existing business unit with optimistic concurrency check,
+   * circular reference prevention, and parent-scope name uniqueness.
+   */
+  async updateBusinessUnit(
+    id: bigint | string | number,
+    input: UpdateBusinessUnitInput,
+    expectedUpdatedAt?: string | Date
+  ): Promise<BusinessUnit> {
+    const buId = id.toString();
+    return this.pool.transaction(async (client) => {
+      // 1. Fetch current record with row-level lock
+      const checkRes = await client.query(
+        `SELECT business_id, parent_business_id, business_name, active_yn, updated_at
+         FROM rnt_business_units
+         WHERE business_id = $1
+         FOR UPDATE;`,
+        [buId]
+      );
+
+      if (checkRes.rows.length === 0) {
+        throw new NotFoundError('BusinessUnit', buId);
+      }
+
+      const current = checkRes.rows[0];
+
+      // 2. Optimistic Concurrency Check
+      if (expectedUpdatedAt) {
+        const currentIso = new Date(current.updated_at).toISOString();
+        const expectedIso = (expectedUpdatedAt instanceof Date ? expectedUpdatedAt : new Date(expectedUpdatedAt)).toISOString();
+        if (currentIso !== expectedIso) {
+          throw new ConflictError(
+            `Optimistic lock failure for BusinessUnit #${buId}. Current timestamp: ${currentIso}, expected: ${expectedIso}`
+          );
+        }
+      }
+
+      // 3. Resolve target parent
+      let targetParentId: string | null = current.parent_business_id ? current.parent_business_id.toString() : null;
+      if (input.parentBusinessId !== undefined) {
+        if (input.parentBusinessId === null || input.parentBusinessId === '0' || input.parentBusinessId === 0) {
+          targetParentId = null;
+        } else {
+          targetParentId = input.parentBusinessId.toString();
+        }
+      }
+
+      // 4. Circular Hierarchy Prevention (cannot be own parent, nor descendant)
+      if (targetParentId !== null) {
+        if (targetParentId === buId) {
+          throw new ValidationError('A business unit cannot be its own parent.');
+        }
+
+        const hierarchyDescendants = await this.getAccessibleBusinessUnitIds(buId);
+        if (hierarchyDescendants.includes(targetParentId)) {
+          throw new ValidationError('Cannot assign a descendant business unit as parent (circular hierarchy detected).');
+        }
+      }
+
+      const targetName = input.businessName !== undefined ? input.businessName.trim() : current.business_name;
+      if (!targetName) {
+        throw new ValidationError('businessName cannot be empty.');
+      }
+
+      // 5. Name uniqueness within parent unit
+      const uniqueSql = targetParentId === null
+        ? `SELECT 1 FROM rnt_business_units WHERE business_id <> $1 AND parent_business_id IS NULL AND LOWER(business_name) = LOWER($2);`
+        : `SELECT 1 FROM rnt_business_units WHERE business_id <> $1 AND parent_business_id = $2 AND LOWER(business_name) = LOWER($3);`;
+      const uniqueParams = targetParentId === null ? [buId, targetName] : [buId, targetParentId, targetName];
+      const { rows: duplicateRows } = await client.query(uniqueSql, uniqueParams);
+      if (duplicateRows.length > 0) {
+        throw new ValidationError(`Name of business unit must be unique in parent business unit: '${targetName}'.`);
+      }
+
+      const activeYn = input.activeYn !== undefined ? input.activeYn : current.active_yn;
+
+      const updateSql = `
+        UPDATE rnt_business_units
+        SET business_name = $1,
+            parent_business_id = $2,
+            active_yn = $3,
+            updated_at = clock_timestamp()
+        WHERE business_id = $4
+        RETURNING business_id, parent_business_id, business_name, active_yn, created_at, updated_at;
+      `;
+      const { rows } = await client.query(updateSql, [targetName, targetParentId, activeYn, buId]);
+      return this.mapBusinessUnitRow({ ...rows[0], property_count: 0 });
+    });
+  }
+
+  /**
+   * Safely deletes a business unit, strictly asserting that no child units,
+   * properties, assigned users, or ledger transactions exist.
+   * Matches legacy PL/SQL deletion guards in RNT_BUSINESS_UNITS_PKG.delete_row.
+   */
+  async deleteBusinessUnit(id: bigint | string | number): Promise<void> {
+    const buId = id.toString();
+
+    const { rows: unitRows } = await this.pool.query(
+      `SELECT business_id FROM rnt_business_units WHERE business_id = $1;`,
+      [buId]
+    );
+    if (unitRows.length === 0) {
+      throw new NotFoundError('BusinessUnit', buId);
+    }
+
+    // 1. Check for child business units
+    const { rows: childRows } = await this.pool.query(
+      `SELECT 1 FROM rnt_business_units WHERE parent_business_id = $1 LIMIT 1;`,
+      [buId]
+    );
+    if (childRows.length > 0) {
+      throw new ConflictError('Cannot delete business unit. Child business units exist under this unit.');
+    }
+
+    // 2. Check for assigned properties
+    const { rows: propRows } = await this.pool.query(
+      `SELECT 1 FROM rnt_properties WHERE business_id = $1 LIMIT 1;`,
+      [buId]
+    );
+    if (propRows.length > 0) {
+      throw new ConflictError('Cannot delete business unit. Existing properties are associated with this unit.');
+    }
+
+    // 3. Check for assigned users/owners
+    const { rows: userRows } = await this.pool.query(
+      `SELECT 1 FROM rnt_user_assignments WHERE business_id = $1 LIMIT 1;`,
+      [buId]
+    );
+    if (userRows.length > 0) {
+      throw new ConflictError('Cannot delete business unit. Assigned users/owners exist for this record.');
+    }
+
+    // 4. Check for ledger entries / transactions
+    const { rows: ledgerRows } = await this.pool.query(
+      `SELECT 1 FROM rnt_ledger_entries WHERE business_id = $1 LIMIT 1;`,
+      [buId]
+    );
+    if (ledgerRows.length > 0) {
+      throw new ConflictError('Cannot delete business unit. Financial ledger transactions exist for this unit.');
+    }
+
+    await this.pool.query(`DELETE FROM rnt_business_units WHERE business_id = $1;`, [buId]);
+  }
+
+  /**
+   * Replicates legacy Menu3 property list selection: retrieves properties grouped
+   * by business unit across the specified portfolio and its child operating units.
+   */
+  async getPropertiesForBusinessUnit(
+    businessId: bigint | string | number,
+    includeSubunits = true
+  ): Promise<BusinessUnitPropertySummary[]> {
+    const accessibleIds = includeSubunits
+      ? await this.getAccessibleBusinessUnitIds(businessId)
+      : [businessId.toString()];
+
+    const sql = `
+      SELECT
+        bu.business_id,
+        bu.business_name,
+        bu.parent_business_id,
+        p.property_id,
+        p.name AS property_name,
+        p.address1
+      FROM rnt_business_units bu
+      LEFT JOIN rnt_properties p ON bu.business_id = p.business_id AND COALESCE(p.status, 'PURCHASED') <> 'REJECTED'
+      WHERE bu.business_id = ANY($1)
+      ORDER BY bu.business_name ASC, p.name ASC, p.address1 ASC;
+    `;
+
+    const { rows } = await this.pool.query(sql, [accessibleIds]);
+    const summaryMap = new Map<string, BusinessUnitPropertySummary>();
+
+    rows.forEach((r: any) => {
+      const buKey = r.business_id.toString();
+      if (!summaryMap.has(buKey)) {
+        summaryMap.set(buKey, {
+          businessId: buKey,
+          businessName: r.business_name,
+          parentBusinessId: r.parent_business_id ? r.parent_business_id.toString() : null,
+          properties: [],
+        });
+      }
+      if (r.property_id) {
+        summaryMap.get(buKey)!.properties.push({
+          id: r.property_id.toString(),
+          address: r.address1 || '',
+          name: r.property_name || undefined,
+        });
+      }
+    });
+
+    return Array.from(summaryMap.values());
   }
 
   /**
